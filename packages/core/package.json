@@ -1,0 +1,42 @@
+{
+  "name": "@wardql/core",
+  "version": "0.0.0",
+  "description": "Policy-enforcing query planner for agentic AI: validate LLM queries, apply access policy, emit a safe query plan",
+  "license": "Apache-2.0",
+  "author": "Saembit LLC",
+  "type": "module",
+  "sideEffects": false,
+  "files": [
+    "LICENSE",
+    "NOTICE",
+    "dist"
+  ],
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.mts",
+        "import": "./dist/index.mjs"
+      }
+    }
+  },
+  "scripts": {
+    "build": "tsdown",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@vitest/coverage-v8": "^5.1.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/saembit-dev/wardql.git",
+    "directory": "packages/core"
+  }
+}
