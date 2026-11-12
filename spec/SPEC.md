@@ -1,0 +1,223 @@
+# wardql protocol 0.1
+
+Status: draft. This document, the JSON Schemas in `schemas/`, and the fixtures in `conformance/` together define wardql. An implementation in any language is conformant when it passes every conformance case.
+
+## 1. Model
+
+So wardql sits between an LLM and your data. The LLM never touches the database and never sees a credential, it only writes a small JSON query. The host application, which already knows who the user is, attaches their identity out of band. wardql then decides what that user may see and produces a **plan**, which an adapter executes.
+
+```
+LLM ── query ──▶ host ── query + token ──▶ verify token ──▶ principal
+                                                              │
+                         catalog + policy + principal + query ▼
+                                                        plan(...) ──▶ adapter ──▶ shape(...) ──▶ result
+```
+
+`plan` and `shape` are pure functions. Token verification, I/O, and transport live outside the core on purpose, so the core can be reimplemented (or compiled to WASM) without touching adapters.
+
+## 2. Documents
+
+| Document | Schema | Written by |
+|---|---|---|
+| Query | `query.schema.json` | the LLM |
+| Catalog | `catalog.schema.json` | the developer |
+| Policy | `policy.schema.json` | the developer |
+| Principal | `principal.schema.json` | the host, from a verified token |
+| Plan | `plan.schema.json` | wardql, consumed by adapters |
+| Request / Response | `request.schema.json`, `response.schema.json` | the wire format for servers |
+
+All identifiers (entities, fields, relations) match `^[A-Za-z_][A-Za-z0-9_]*$`.
+
+## 3. Query
+
+```json
+{ "op": "find", "entity": "orders", "fields": ["id", "total", "customer.name"],
+  "where": { "field": "status", "op": "eq", "value": "open" },
+  "orderBy": [{ "field": "createdAt", "direction": "desc" }], "limit": 20, "offset": 0 }
+
+{ "op": "count", "entity": "orders", "where": { ... } }
+```
+
+- `op` is `find` or `count`. v0.1 is read only, there is no write operation.
+- Unknown keys anywhere in a query are rejected (`INVALID_REQUEST`).
+- `fields` entries are `field` or `relation.field`. Duplicates are removed (notice `DUPLICATE_FIELDS_REMOVED`).
+- `where` and `orderBy` take root fields only. Relation fields can be selected, not filtered or sorted.
+- `direction` defaults to `asc`.
+
+### 3.1 Filters
+
+A filter is one of:
+
+```json
+{ "field": "<name>", "op": "<operator>", "value": <value> }
+{ "and": [<filter>, ...] }     // at least one
+{ "or":  [<filter>, ...] }     // at least one
+{ "not": <filter> }
+```
+
+Values are strings, finite numbers, booleans, or arrays of those. `null` is never a value, use `isNull`. Objects are never values, which is what stops a query from smuggling a `$principal` reference.
+
+| Operator | Field types | Value |
+|---|---|---|
+| `eq`, `ne` | any | scalar matching the field type |
+| `lt`, `lte`, `gt`, `gte` | integer, number, datetime | scalar matching the field type |
+| `in`, `nin` | any | non empty array, at most `maxInValues`, every item type checked |
+| `contains`, `startsWith` | string | string, case sensitive |
+| `isNull` | any | `true` or `false` |
+
+Type rules: `integer` takes integral numbers, `number` any finite number, `datetime` an ISO 8601 string (`YYYY-MM-DD` with optional time and offset), `enum` one of its declared values.
+
+## 4. Catalog
+
+The catalog declares what exists. Fields have `type`, optional `values` (enum only), `description`, and three flags that default to `true`:
+
+- `exposed: false` hides a field from the LLM entirely. Referencing it answers exactly like a missing field (`UNKNOWN_FIELD`), so its existence never leaks. Policy can still filter on it, which is how tenant columns work.
+- `filterable: false` / `sortable: false` give `INVALID_FIELD_USE`.
+
+Relations are many to one only in v0.1: `{ "kind": "one", "entity": "customers", "from": "customerId", "to": "id" }`.
+
+`limits` (all optional): `defaultLimit` 20, `maxLimit` 100, `maxOffset` 10000, `maxFields` 50, `maxOrderBy` 3, `maxFilterDepth` 5, `maxFilterNodes` 32, `maxInValues` 100. Entities may override `defaultLimit` and `maxLimit`.
+
+## 5. Policy
+
+A policy is an ordered list of rules. **The first rule that matches wins. No match means deny.**
+
+A rule matches when its `entity` equals the query entity (or is `*`), its `actions` include the query `op`, and its `when` condition (if any) holds for the principal. A matching rule with `effect: "deny"` refuses the query.
+
+```json
+{
+  "id": "orders-staff",
+  "entity": "orders",
+  "actions": ["find", "count"],
+  "when": { "field": "claims.roles", "op": "contains", "value": "staff" },
+  "rowFilter": { "field": "tenantId", "op": "eq", "value": { "$principal": "claims.tenantId" } },
+  "fields": { "deny": ["internalNotes"] },
+  "maxLimit": 50,
+  "minGroupSize": 5
+}
+```
+
+- `when` uses the filter grammar, but `field` is a principal path: `sub`, `act`, or `claims.<key>[.<key>...]`. Paths walk own keys only, so `claims.constructor` is missing unless the token really carries a `constructor` claim. See 5.1 for how a condition is evaluated.
+- `rowFilter` uses the filter grammar over entity fields (hidden ones included). Values may be `{ "$principal": "<path>" }`, substituted at plan time. A resolved array is copied into the plan, never shared with the principal or the policy, and literal arrays in the policy are copied the same way.
+- **Fail closed.** If a `$principal` path is missing, is `null`, is an object, is an empty array, is an empty string, is an array containing an empty string, or gives a value that does not type check against the field, the query is `FORBIDDEN`. So a missing claim can never widen access, and neither can a blank one, since `""` would turn `contains` or `startsWith` into match everything.
+- `fields` is either `{ "allow": [...] }` or `{ "deny": [...] }` over exposed fields. A denied field cannot be selected, filtered, or sorted (`FIELD_FORBIDDEN`), which blocks inference through filters.
+- `maxLimit` caps `limit`. `minGroupSize` suppresses `count` results (see 7).
+- Wildcard (`*`) rules cannot have `rowFilter`, `fields`, `maxLimit`, or `minGroupSize`.
+- **No unreachable rules.** A rule is `INVALID_POLICY` (path `["rules", <index>]`) when an earlier rule with no `when` has the same entity (or `*`) and lists every action the later rule lists. That earlier rule always matches first, so the later one is dead code, and dead code in a policy usually means somebody thinks a rule applies when it never does. An earlier rule that has a `when` never shadows anything, since its condition may not hold.
+- Rule ids must be unique (`INVALID_POLICY`).
+
+Once parsed, the catalog and policy are deep frozen. Nothing downstream (the planner, an adapter, a host plugin) can mutate shared policy state between requests, and plans never alias it.
+
+### 5.1 Evaluating `when`
+
+So `when` uses three valued (Kleene) logic: a comparison is true, false, or **unknown**. Think of unknown as "the token did not say", which is different from "the token said no".
+
+- A missing attribute (absent, or JSON `null`) is unknown for every operator except `isNull`, which is always true or false.
+- `not` of unknown is unknown. `and` is false if any child is false, otherwise unknown if any child is unknown, otherwise true. `or` is true if any child is true, otherwise unknown if any child is unknown, otherwise false.
+- **Only a definite true matches.** Unknown never matches, even under `not`. So `{ "not": { "field": "claims.contractor", "op": "eq", "value": true } }` does not match a principal with no `contractor` claim; to match those, say so with `isNull`.
+- A present attribute with the wrong shape is unknown too, exactly like a missing one: `eq` against an array claim, `contains` on a string claim, `"true"` compared to `true`, an ordered operator on anything that is not a finite number or ISO datetime, or `in` against a list with no item of the claim's type. So a host that sends `contractor: "yes"` instead of `true` can never satisfy `not(contractor eq true)`.
+
+Operators on principal attributes:
+
+| Operator | Matches when |
+|---|---|
+| `eq`, `ne` | the attribute is a scalar and is (or is not) strictly equal to the value |
+| `in`, `nin` | the attribute is a scalar and is (or is not) in the literal array |
+| `contains` | the attribute is an array and has the value as a member. Array membership only, there is no substring matching, so `"superadmin"` never contains `"admin"` |
+| `startsWith` | both are strings and the attribute starts with the value |
+| `lt`, `lte`, `gt`, `gte` | both are finite numbers, compared numerically, or both are ISO 8601 datetime strings, compared by instant (so `2026-01-01T01:00:00+01:00` and `2026-01-01T00:00:00Z` are the same instant). Plain strings, mixed types, and anything else never match |
+| `isNull` | the attribute is missing (value `true`) or present (value `false`) |
+
+## 6. Planning
+
+Given a catalog, policy, principal, and untrusted query, `plan` proceeds in this order and stops at the first error:
+
+1. Validate the principal against `principal.schema.json`. `INVALID_REQUEST`. The host builds the principal, so an invalid one is a host bug, but it is still refused rather than trusted.
+2. Bound the raw query before parsing it: at most 64 levels of nesting and 10000 JSON nodes (every object, array, and scalar counts). `QUERY_TOO_COMPLEX` with an empty `path`, since nothing has been parsed yet to point into. The walk must not recurse, otherwise the guard is the stack overflow it is meant to prevent.
+3. Parse the query shape. `INVALID_REQUEST`
+4. Look up the entity. `UNKNOWN_ENTITY`
+5. Match a rule for `(entity, op)`. `FORBIDDEN`
+6. Resolve the row filter. `FORBIDDEN` (fail closed)
+7. Check filter depth and size, then every comparison: field, use, operator, value. `QUERY_TOO_COMPLEX`, `UNKNOWN_FIELD`, `FIELD_FORBIDDEN`, `INVALID_FIELD_USE`, `UNSUPPORTED_OPERATOR`, `TYPE_MISMATCH`
+8. For `find`: field count and offset limits come before step 5. Then selected fields in order. A relation field matches a `find` rule on the related entity, and that rule's row filter and field access apply to the join. Then `orderBy`, then the limit.
+
+The plan's `where` is the row filter alone, the user filter alone, or `{ "and": [rowFilter, userFilter] }` when both exist, row filter first. Adapters must apply `where` exactly and must apply each join's `where` to the joined rows, so a related row the principal cannot see comes back as `null` rather than filtering out the parent.
+
+`limit` is `min(rule.maxLimit, entity.maxLimit ?? limits.maxLimit)`, the default is `min(entity.defaultLimit ?? limits.defaultLimit, that max)`, and a larger request is clamped (notice `LIMIT_CLAMPED`).
+
+Every plan carries `audit: { sub, act, rule }` so logs show who asked, which agent asked for them, and which rule allowed it.
+
+Names coming from the query (entities, fields, relations) are looked up as own keys only. Now in JavaScript a plain object lookup of `constructor` or `__proto__` finds something on the prototype, which is exactly how an attacker reaches things nobody declared, so those names answer `UNKNOWN_ENTITY` or `UNKNOWN_FIELD` like any other undeclared name. Ports in other languages get this for free with a real map type, but should test it anyway.
+
+`plan` never throws. Any unexpected failure inside it becomes `INVALID_REQUEST`, so a bug or a hostile input turns into a refusal rather than a crash or an unhandled exception in the host.
+
+### 6.1 Tool descriptions
+
+So the tool definition handed to the LLM (name, description, and query JSON Schema) is part of the access surface too, since it tells the model what exists.
+
+- The host-facing tool helper (`ward.tool(principal)` in TypeScript) requires a principal. The description lists only the entities the principal can reach, the actions it can use on each, the fields its matched rule lets it see, and only the relations whose target entity it can `find`. The query schema's `entity` enum is narrowed to the same entities. When nothing is reachable the description says so.
+- Called on a catalog alone with no policy and principal (`describeTool(catalog)` in TypeScript), it describes every exposed field, relation, and action. That is a developer view of the whole catalog, for docs and debugging, and must not be handed to an LLM acting for a user.
+- Hidden (`exposed: false`) fields never appear in either view.
+
+## 7. Shaping results
+
+Adapters return `{ "rows": [...] }` for `find` or `{ "count": n }` for `count`. `shape` re-enforces the plan:
+
+- Each row is projected to exactly `select` plus one nested object (or `null`) per join, projected to that join's `select`. Extra columns an adapter returned are dropped, missing ones become `null`.
+- Rows past `limit` are dropped (notice `ROWS_TRUNCATED`).
+- If `minGroupSize` is set and `0 < count < minGroupSize`, the result is `{ "count": null, "suppressed": true }` (notice `SMALL_GROUP_SUPPRESSED`). The notice message must not reveal the threshold, otherwise the LLM learns the bound it is being kept under.
+- Malformed adapter output is `INVALID_RESULT`.
+- `shape` never throws. Any unexpected failure while shaping becomes `INVALID_RESULT`.
+
+Now `minGroupSize` protects a single count, not a series of them. Someone who can count everyone in sales (40) and everyone in sales hired before March (39) can subtract the two and learn about a group of one, even though neither count was small. This differencing attack is a known limitation of 0.1 (see 10); if it matters for your data, deny the fields that allow narrow slices with the rule's `fields`, or do not grant `count` on that entity at all.
+
+## 8. Errors and notices
+
+Errors are `{ code, message, path }`. `path` is a JSON path into the query. `code` and `path` are normative. `message` is for humans and LLMs and may differ between implementations. Messages should be specific enough for an LLM to fix its query in one retry.
+
+`FORBIDDEN` messages must not reveal which rule or claim failed.
+
+Entity existence is disclosed on purpose. An entity the principal cannot touch answers `FORBIDDEN`, an entity that does not exist answers `UNKNOWN_ENTITY`, so a caller can tell the two apart. That is accepted: entity names are schema, not secrets, and a clear `UNKNOWN_ENTITY` is what lets an LLM fix a typo in one retry. Fields are different, a hidden field answers exactly like a missing one (see 4), because column names such as `tenantId` or `salaryBand` can be sensitive. If an entity name itself is sensitive, leave it out of the catalog.
+
+`SMALL_GROUP_SUPPRESSED` messages must not reveal `minGroupSize`.
+
+`INVALID_CATALOG` and `INVALID_POLICY` are configuration errors, raised when the documents are parsed, never during a query. `path` points into the catalog or policy document.
+
+Notices are `{ code, message }`, compared by code only.
+
+### 8.1 Adapter and host codes
+
+Some codes never come out of `plan` or `shape`, they belong to the code around the core:
+
+| Code | Raised by | Meaning |
+|---|---|---|
+| `UNAUTHENTICATED` | host | the token could not be verified, so there is no principal |
+| `ADAPTER_MISCONFIGURED` | adapter | the plan names an entity or field the adapter has no mapping for, or the plan itself is malformed. This is a host bug, not something the LLM can fix |
+| `EXECUTION_FAILED` | adapter | the data source failed. Messages must not echo SQL text or parameter values |
+
+### 8.2 Adapter semantics
+
+So adapters must agree on a few things the planner can't enforce:
+
+- Comparisons follow SQL three valued logic. A NULL column never matches `eq`, `ne`, `lt`, `lte`, `gt`, `gte`, `in`, `nin`, `contains`, or `startsWith`, and `not` over an unknown stays unknown, so rows with NULL in a compared column are excluded by `ne`, `nin`, and `not`. Use `isNull` to reach them.
+- A datetime with no offset is UTC.
+- `contains` and `startsWith` are literal and case sensitive. Wildcard characters in the value (`%` and `_` in SQL) must be escaped.
+- No implicit tiebreak is added to `orderBy`, so paging over non unique sort keys is only as stable as the data source makes it.
+
+## 9. Conformance
+
+Each file in `conformance/` is a suite: a catalog, a policy, named principals, and cases.
+
+- `"type": "plan"` cases give a principal (a name or an inline object) and a query, and expect either a `plan` or an `error`.
+- `"type": "shape"` cases give a plan and raw adapter output, and expect a `result` or an `error`.
+
+When comparing, notices are reduced to their codes, and error `path` is checked only when the case gives one.
+
+## 10. Out of scope for 0.1
+
+Writes, aggregates beyond `count`, filtering or sorting on relation fields, to-many relations, cursor pagination, rate limiting (a host concern), and token verification (a host concern, see the `@wardql/*` host helpers once they land).
+
+### Known limitations
+
+- **Count differencing.** `minGroupSize` suppresses each small count on its own, it does not stop a caller from combining several counts (A minus B) to learn about a smaller group. Rate limiting and auditing at the host make this slower and visible, not impossible.
+- **Entity existence is disclosed** through `UNKNOWN_ENTITY` versus `FORBIDDEN` (see 8). Accepted, since entity names are not secret.

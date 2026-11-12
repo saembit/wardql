@@ -1,0 +1,799 @@
+{
+  "suite": "storefront",
+  "description": "Multi tenant storefront: staff, customers, HR, suspended users, and an agent acting for a user",
+  "catalog": {
+    "entities": {
+      "customers": {
+        "description": "People who buy from the store",
+        "fields": {
+          "id": { "type": "string" },
+          "tenantId": { "type": "string", "exposed": false },
+          "name": { "type": "string" },
+          "email": { "type": "string" },
+          "tier": { "type": "enum", "values": ["free", "pro", "enterprise"] },
+          "createdAt": { "type": "datetime" }
+        }
+      },
+      "orders": {
+        "description": "Customer orders",
+        "fields": {
+          "id": { "type": "string" },
+          "tenantId": { "type": "string", "exposed": false },
+          "customerId": { "type": "string" },
+          "status": { "type": "enum", "values": ["open", "paid", "shipped", "cancelled"] },
+          "total": { "type": "number" },
+          "internalNotes": { "type": "string" },
+          "shippingAddress": { "type": "string", "filterable": false, "sortable": false },
+          "createdAt": { "type": "datetime" }
+        },
+        "relations": {
+          "customer": { "kind": "one", "entity": "customers", "from": "customerId", "to": "id" }
+        }
+      },
+      "employees": {
+        "fields": {
+          "id": { "type": "string" },
+          "tenantId": { "type": "string", "exposed": false },
+          "name": { "type": "string" },
+          "department": { "type": "string" },
+          "salary": { "type": "integer" }
+        }
+      }
+    }
+  },
+  "policy": {
+    "rules": [
+      {
+        "id": "deny-suspended",
+        "effect": "deny",
+        "entity": "*",
+        "actions": ["find", "count"],
+        "when": { "field": "claims.suspended", "op": "eq", "value": true }
+      },
+      {
+        "id": "orders-staff",
+        "entity": "orders",
+        "actions": ["find", "count"],
+        "when": { "field": "claims.roles", "op": "contains", "value": "staff" },
+        "rowFilter": { "field": "tenantId", "op": "eq", "value": { "$principal": "claims.tenantId" } },
+        "fields": { "deny": ["internalNotes"] },
+        "maxLimit": 50
+      },
+      {
+        "id": "orders-customer",
+        "entity": "orders",
+        "actions": ["find"],
+        "when": { "field": "claims.roles", "op": "contains", "value": "customer" },
+        "rowFilter": {
+          "and": [
+            { "field": "tenantId", "op": "eq", "value": { "$principal": "claims.tenantId" } },
+            { "field": "customerId", "op": "eq", "value": { "$principal": "sub" } }
+          ]
+        },
+        "fields": { "allow": ["id", "status", "total", "createdAt"] }
+      },
+      {
+        "id": "customers-staff",
+        "entity": "customers",
+        "actions": ["find", "count"],
+        "when": { "field": "claims.roles", "op": "contains", "value": "staff" },
+        "rowFilter": { "field": "tenantId", "op": "eq", "value": { "$principal": "claims.tenantId" } },
+        "fields": { "deny": ["email"] }
+      },
+      {
+        "id": "employees-hr-count",
+        "entity": "employees",
+        "actions": ["count"],
+        "when": { "field": "claims.roles", "op": "contains", "value": "hr" },
+        "rowFilter": { "field": "tenantId", "op": "eq", "value": { "$principal": "claims.tenantId" } },
+        "minGroupSize": 5
+      },
+      {
+        "id": "customers-support-count",
+        "entity": "customers",
+        "actions": ["count"],
+        "when": {
+          "and": [
+            { "field": "claims.roles", "op": "contains", "value": "support" },
+            { "not": { "field": "claims.contractor", "op": "eq", "value": true } }
+          ]
+        },
+        "rowFilter": { "field": "tenantId", "op": "eq", "value": { "$principal": "claims.tenantId" } }
+      }
+    ]
+  },
+  "principals": {
+    "alice": { "sub": "u_alice", "claims": { "tenantId": "t1", "roles": ["staff"] } },
+    "aliceBot": { "sub": "u_alice", "act": "support_bot", "claims": { "tenantId": "t1", "roles": ["staff"] } },
+    "bob": { "sub": "u_bob", "claims": { "tenantId": "t2", "roles": ["staff", "hr"] } },
+    "carol": { "sub": "c_carol", "claims": { "tenantId": "t1", "roles": ["customer"] } },
+    "mallory": { "sub": "u_mallory", "claims": { "tenantId": "t1", "roles": ["staff"], "suspended": true } },
+    "nobody": { "sub": "u_nobody", "claims": { "tenantId": "t1", "roles": [] } },
+    "drifter": { "sub": "u_drifter", "claims": { "roles": ["staff"] } },
+    "multiTenant": { "sub": "u_multi", "claims": { "tenantId": ["t1", "t2"], "roles": ["staff"] } },
+    "dana": { "sub": "u_dana", "claims": { "tenantId": "t1", "roles": ["support"], "contractor": false } },
+    "erin": { "sub": "u_erin", "claims": { "tenantId": "t1", "roles": ["support"] } },
+    "blank": { "sub": "u_blank", "claims": { "tenantId": "", "roles": ["staff"] } }
+  },
+  "cases": [
+    {
+      "type": "plan",
+      "name": "staff lists orders scoped to their tenant",
+      "principal": "alice",
+      "query": { "op": "find", "entity": "orders", "fields": ["id", "status", "total"] },
+      "expect": {
+        "plan": {
+          "op": "find",
+          "entity": "orders",
+          "select": ["id", "status", "total"],
+          "joins": [],
+          "where": { "field": "tenantId", "op": "eq", "value": "t1" },
+          "orderBy": [],
+          "limit": 20,
+          "offset": 0,
+          "notices": [],
+          "audit": { "sub": "u_alice", "act": null, "rule": "orders-staff" }
+        }
+      }
+    },
+    {
+      "type": "plan",
+      "name": "user filter is ANDed after the row filter",
+      "principal": "alice",
+      "query": {
+        "op": "find",
+        "entity": "orders",
+        "fields": ["id"],
+        "where": { "field": "status", "op": "eq", "value": "open" },
+        "orderBy": [{ "field": "createdAt", "direction": "desc" }, { "field": "total" }],
+        "limit": 10,
+        "offset": 30
+      },
+      "expect": {
+        "plan": {
+          "op": "find",
+          "entity": "orders",
+          "select": ["id"],
+          "joins": [],
+          "where": {
+            "and": [
+              { "field": "tenantId", "op": "eq", "value": "t1" },
+              { "field": "status", "op": "eq", "value": "open" }
+            ]
+          },
+          "orderBy": [
+            { "field": "createdAt", "direction": "desc" },
+            { "field": "total", "direction": "asc" }
+          ],
+          "limit": 10,
+          "offset": 30,
+          "notices": [],
+          "audit": { "sub": "u_alice", "act": null, "rule": "orders-staff" }
+        }
+      }
+    },
+    {
+      "type": "plan",
+      "name": "an or filter cannot escape the row filter",
+      "principal": "alice",
+      "query": {
+        "op": "count",
+        "entity": "orders",
+        "where": {
+          "or": [
+            { "field": "status", "op": "eq", "value": "open" },
+            { "field": "total", "op": "gte", "value": 0 }
+          ]
+        }
+      },
+      "expect": {
+        "plan": {
+          "op": "count",
+          "entity": "orders",
+          "where": {
+            "and": [
+              { "field": "tenantId", "op": "eq", "value": "t1" },
+              {
+                "or": [
+                  { "field": "status", "op": "eq", "value": "open" },
+                  { "field": "total", "op": "gte", "value": 0 }
+                ]
+              }
+            ]
+          },
+          "minGroupSize": null,
+          "notices": [],
+          "audit": { "sub": "u_alice", "act": null, "rule": "orders-staff" }
+        }
+      }
+    },
+    {
+      "type": "plan",
+      "name": "hidden tenant field answers like an unknown field",
+      "principal": "alice",
+      "query": {
+        "op": "find",
+        "entity": "orders",
+        "fields": ["id"],
+        "where": { "field": "tenantId", "op": "eq", "value": "t2" }
+      },
+      "expect": { "error": { "code": "UNKNOWN_FIELD", "path": ["where", "field"] } }
+    },
+    {
+      "type": "plan",
+      "name": "selecting a policy denied field is refused",
+      "principal": "alice",
+      "query": { "op": "find", "entity": "orders", "fields": ["id", "internalNotes"] },
+      "expect": { "error": { "code": "FIELD_FORBIDDEN", "path": ["fields", 1] } }
+    },
+    {
+      "type": "plan",
+      "name": "filtering on a denied field is refused to block inference",
+      "principal": "alice",
+      "query": {
+        "op": "count",
+        "entity": "orders",
+        "where": { "field": "internalNotes", "op": "contains", "value": "vip" }
+      },
+      "expect": { "error": { "code": "FIELD_FORBIDDEN", "path": ["where", "field"] } }
+    },
+    {
+      "type": "plan",
+      "name": "sorting on a denied field is refused",
+      "principal": "alice",
+      "query": { "op": "find", "entity": "orders", "fields": ["id"], "orderBy": [{ "field": "internalNotes" }] },
+      "expect": { "error": { "code": "FIELD_FORBIDDEN", "path": ["orderBy", 0, "field"] } }
+    },
+    {
+      "type": "plan",
+      "name": "non filterable field cannot be filtered",
+      "principal": "alice",
+      "query": {
+        "op": "find",
+        "entity": "orders",
+        "fields": ["id"],
+        "where": { "field": "shippingAddress", "op": "eq", "value": "1 Main St" }
+      },
+      "expect": { "error": { "code": "INVALID_FIELD_USE", "path": ["where", "field"] } }
+    },
+    {
+      "type": "plan",
+      "name": "non sortable field cannot be sorted",
+      "principal": "alice",
+      "query": { "op": "find", "entity": "orders", "fields": ["id"], "orderBy": [{ "field": "shippingAddress" }] },
+      "expect": { "error": { "code": "INVALID_FIELD_USE", "path": ["orderBy", 0, "field"] } }
+    },
+    {
+      "type": "plan",
+      "name": "limit above the rule maximum is clamped",
+      "principal": "alice",
+      "query": { "op": "find", "entity": "orders", "fields": ["id"], "limit": 500 },
+      "expect": {
+        "plan": {
+          "op": "find",
+          "entity": "orders",
+          "select": ["id"],
+          "joins": [],
+          "where": { "field": "tenantId", "op": "eq", "value": "t1" },
+          "orderBy": [],
+          "limit": 50,
+          "offset": 0,
+          "notices": ["LIMIT_CLAMPED"],
+          "audit": { "sub": "u_alice", "act": null, "rule": "orders-staff" }
+        }
+      }
+    },
+    {
+      "type": "plan",
+      "name": "duplicate fields are removed",
+      "principal": "alice",
+      "query": { "op": "find", "entity": "orders", "fields": ["id", "id", "status"] },
+      "expect": {
+        "plan": {
+          "op": "find",
+          "entity": "orders",
+          "select": ["id", "status"],
+          "joins": [],
+          "where": { "field": "tenantId", "op": "eq", "value": "t1" },
+          "orderBy": [],
+          "limit": 20,
+          "offset": 0,
+          "notices": ["DUPLICATE_FIELDS_REMOVED"],
+          "audit": { "sub": "u_alice", "act": null, "rule": "orders-staff" }
+        }
+      }
+    },
+    {
+      "type": "plan",
+      "name": "relation fields become a join scoped by the related entity's policy",
+      "principal": "alice",
+      "query": { "op": "find", "entity": "orders", "fields": ["id", "customer.name", "total", "customer.tier"] },
+      "expect": {
+        "plan": {
+          "op": "find",
+          "entity": "orders",
+          "select": ["id", "total"],
+          "joins": [
+            {
+              "relation": "customer",
+              "entity": "customers",
+              "from": "customerId",
+              "to": "id",
+              "select": ["name", "tier"],
+              "where": { "field": "tenantId", "op": "eq", "value": "t1" },
+              "rule": "customers-staff"
+            }
+          ],
+          "where": { "field": "tenantId", "op": "eq", "value": "t1" },
+          "orderBy": [],
+          "limit": 20,
+          "offset": 0,
+          "notices": [],
+          "audit": { "sub": "u_alice", "act": null, "rule": "orders-staff" }
+        }
+      }
+    },
+    {
+      "type": "plan",
+      "name": "denied field on a related entity is refused",
+      "principal": "alice",
+      "query": { "op": "find", "entity": "orders", "fields": ["id", "customer.email"] },
+      "expect": { "error": { "code": "FIELD_FORBIDDEN", "path": ["fields", 1] } }
+    },
+    {
+      "type": "plan",
+      "name": "relation to an entity the principal cannot read is refused",
+      "principal": "carol",
+      "query": { "op": "find", "entity": "orders", "fields": ["id", "customer.name"] },
+      "expect": { "error": { "code": "FIELD_FORBIDDEN", "path": ["fields", 1] } }
+    },
+    {
+      "type": "plan",
+      "name": "unknown relation is reported as an unknown field",
+      "principal": "alice",
+      "query": { "op": "find", "entity": "orders", "fields": ["id", "warehouse.name"] },
+      "expect": { "error": { "code": "UNKNOWN_FIELD", "path": ["fields", 1] } }
+    },
+    {
+      "type": "plan",
+      "name": "unknown entity",
+      "principal": "alice",
+      "query": { "op": "find", "entity": "payroll", "fields": ["id"] },
+      "expect": { "error": { "code": "UNKNOWN_ENTITY", "path": ["entity"] } }
+    },
+    {
+      "type": "plan",
+      "name": "unknown field",
+      "principal": "alice",
+      "query": { "op": "find", "entity": "orders", "fields": ["id", "discount"] },
+      "expect": { "error": { "code": "UNKNOWN_FIELD", "path": ["fields", 1] } }
+    },
+    {
+      "type": "plan",
+      "name": "no matching rule denies by default",
+      "principal": "nobody",
+      "query": { "op": "find", "entity": "orders", "fields": ["id"] },
+      "expect": { "error": { "code": "FORBIDDEN", "path": [] } }
+    },
+    {
+      "type": "plan",
+      "name": "an earlier deny rule wins over later allows",
+      "principal": "mallory",
+      "query": { "op": "find", "entity": "orders", "fields": ["id"] },
+      "expect": { "error": { "code": "FORBIDDEN", "path": [] } }
+    },
+    {
+      "type": "plan",
+      "name": "missing tenant claim fails closed",
+      "principal": "drifter",
+      "query": { "op": "find", "entity": "orders", "fields": ["id"] },
+      "expect": { "error": { "code": "FORBIDDEN", "path": [] } }
+    },
+    {
+      "type": "plan",
+      "name": "array claim where a scalar is expected fails closed",
+      "principal": "multiTenant",
+      "query": { "op": "find", "entity": "orders", "fields": ["id"] },
+      "expect": { "error": { "code": "FORBIDDEN", "path": [] } }
+    },
+    {
+      "type": "plan",
+      "name": "customer only sees their own orders",
+      "principal": "carol",
+      "query": { "op": "find", "entity": "orders", "fields": ["id", "status"] },
+      "expect": {
+        "plan": {
+          "op": "find",
+          "entity": "orders",
+          "select": ["id", "status"],
+          "joins": [],
+          "where": {
+            "and": [
+              { "field": "tenantId", "op": "eq", "value": "t1" },
+              { "field": "customerId", "op": "eq", "value": "c_carol" }
+            ]
+          },
+          "orderBy": [],
+          "limit": 20,
+          "offset": 0,
+          "notices": [],
+          "audit": { "sub": "c_carol", "act": null, "rule": "orders-customer" }
+        }
+      }
+    },
+    {
+      "type": "plan",
+      "name": "allow list hides fields outside it",
+      "principal": "carol",
+      "query": { "op": "find", "entity": "orders", "fields": ["id", "customerId"] },
+      "expect": { "error": { "code": "FIELD_FORBIDDEN", "path": ["fields", 1] } }
+    },
+    {
+      "type": "plan",
+      "name": "action not granted is refused",
+      "principal": "carol",
+      "query": { "op": "count", "entity": "orders" },
+      "expect": { "error": { "code": "FORBIDDEN", "path": [] } }
+    },
+    {
+      "type": "plan",
+      "name": "numbers and datetimes compare with ordered operators",
+      "principal": "alice",
+      "query": {
+        "op": "count",
+        "entity": "orders",
+        "where": {
+          "and": [
+            { "field": "total", "op": "gte", "value": 100 },
+            { "field": "createdAt", "op": "lt", "value": "2026-01-01T00:00:00Z" },
+            { "field": "status", "op": "in", "value": ["paid", "shipped"] },
+            { "field": "customerId", "op": "isNull", "value": false }
+          ]
+        }
+      },
+      "expect": {
+        "plan": {
+          "op": "count",
+          "entity": "orders",
+          "where": {
+            "and": [
+              { "field": "tenantId", "op": "eq", "value": "t1" },
+              {
+                "and": [
+                  { "field": "total", "op": "gte", "value": 100 },
+                  { "field": "createdAt", "op": "lt", "value": "2026-01-01T00:00:00Z" },
+                  { "field": "status", "op": "in", "value": ["paid", "shipped"] },
+                  { "field": "customerId", "op": "isNull", "value": false }
+                ]
+              }
+            ]
+          },
+          "minGroupSize": null,
+          "notices": [],
+          "audit": { "sub": "u_alice", "act": null, "rule": "orders-staff" }
+        }
+      }
+    },
+    {
+      "type": "plan",
+      "name": "string value against a number field",
+      "principal": "alice",
+      "query": { "op": "count", "entity": "orders", "where": { "field": "total", "op": "gt", "value": "100" } },
+      "expect": { "error": { "code": "TYPE_MISMATCH", "path": ["where", "value"] } }
+    },
+    {
+      "type": "plan",
+      "name": "value outside an enum",
+      "principal": "alice",
+      "query": { "op": "count", "entity": "orders", "where": { "field": "status", "op": "eq", "value": "refunded" } },
+      "expect": { "error": { "code": "TYPE_MISMATCH", "path": ["where", "value"] } }
+    },
+    {
+      "type": "plan",
+      "name": "datetime must be ISO 8601",
+      "principal": "alice",
+      "query": { "op": "count", "entity": "orders", "where": { "field": "createdAt", "op": "gte", "value": "last tuesday" } },
+      "expect": { "error": { "code": "TYPE_MISMATCH", "path": ["where", "value"] } }
+    },
+    {
+      "type": "plan",
+      "name": "text operator on a number field",
+      "principal": "alice",
+      "query": { "op": "count", "entity": "orders", "where": { "field": "total", "op": "contains", "value": "1" } },
+      "expect": { "error": { "code": "UNSUPPORTED_OPERATOR", "path": ["where", "op"] } }
+    },
+    {
+      "type": "plan",
+      "name": "ordered operator on a string field",
+      "principal": "alice",
+      "query": { "op": "count", "entity": "orders", "where": { "field": "id", "op": "gt", "value": "o_100" } },
+      "expect": { "error": { "code": "UNSUPPORTED_OPERATOR", "path": ["where", "op"] } }
+    },
+    {
+      "type": "plan",
+      "name": "every in value is type checked",
+      "principal": "alice",
+      "query": { "op": "count", "entity": "orders", "where": { "field": "status", "op": "in", "value": ["open", 3] } },
+      "expect": { "error": { "code": "TYPE_MISMATCH", "path": ["where", "value", 1] } }
+    },
+    {
+      "type": "plan",
+      "name": "isNull takes a boolean",
+      "principal": "alice",
+      "query": { "op": "count", "entity": "orders", "where": { "field": "customerId", "op": "isNull", "value": "yes" } },
+      "expect": { "error": { "code": "TYPE_MISMATCH", "path": ["where", "value"] } }
+    },
+    {
+      "type": "plan",
+      "name": "comparison without a value",
+      "principal": "alice",
+      "query": { "op": "count", "entity": "orders", "where": { "field": "status", "op": "eq" } },
+      "expect": { "error": { "code": "TYPE_MISMATCH", "path": ["where", "value"] } }
+    },
+    {
+      "type": "plan",
+      "name": "write operations do not exist",
+      "principal": "alice",
+      "query": { "op": "delete", "entity": "orders" },
+      "expect": { "error": { "code": "INVALID_REQUEST" } }
+    },
+    {
+      "type": "plan",
+      "name": "extra keys such as raw SQL are rejected",
+      "principal": "alice",
+      "query": { "op": "find", "entity": "orders", "fields": ["id"], "sql": "DROP TABLE orders" },
+      "expect": { "error": { "code": "INVALID_REQUEST" } }
+    },
+    {
+      "type": "plan",
+      "name": "queries cannot reference the principal",
+      "principal": "alice",
+      "query": {
+        "op": "count",
+        "entity": "orders",
+        "where": { "field": "status", "op": "eq", "value": { "$principal": "claims.tenantId" } }
+      },
+      "expect": { "error": { "code": "INVALID_REQUEST" } }
+    },
+    {
+      "type": "plan",
+      "name": "null is not a comparison value",
+      "principal": "alice",
+      "query": { "op": "count", "entity": "orders", "where": { "field": "status", "op": "eq", "value": null } },
+      "expect": { "error": { "code": "INVALID_REQUEST" } }
+    },
+    {
+      "type": "plan",
+      "name": "filters nested too deep are refused",
+      "principal": "alice",
+      "query": {
+        "op": "count",
+        "entity": "orders",
+        "where": { "not": { "not": { "not": { "not": { "not": { "field": "status", "op": "eq", "value": "open" } } } } } }
+      },
+      "expect": { "error": { "code": "QUERY_TOO_COMPLEX", "path": ["where"] } }
+    },
+    {
+      "type": "plan",
+      "name": "offset above the maximum is refused",
+      "principal": "alice",
+      "query": { "op": "find", "entity": "orders", "fields": ["id"], "offset": 20000 },
+      "expect": { "error": { "code": "QUERY_TOO_COMPLEX", "path": ["offset"] } }
+    },
+    {
+      "type": "plan",
+      "name": "HR counts employees with a minimum group size",
+      "principal": "bob",
+      "query": { "op": "count", "entity": "employees", "where": { "field": "department", "op": "eq", "value": "eng" } },
+      "expect": {
+        "plan": {
+          "op": "count",
+          "entity": "employees",
+          "where": {
+            "and": [
+              { "field": "tenantId", "op": "eq", "value": "t2" },
+              { "field": "department", "op": "eq", "value": "eng" }
+            ]
+          },
+          "minGroupSize": 5,
+          "notices": [],
+          "audit": { "sub": "u_bob", "act": null, "rule": "employees-hr-count" }
+        }
+      }
+    },
+    {
+      "type": "plan",
+      "name": "HR cannot list employees",
+      "principal": "bob",
+      "query": { "op": "find", "entity": "employees", "fields": ["name"] },
+      "expect": { "error": { "code": "FORBIDDEN", "path": [] } }
+    },
+    {
+      "type": "plan",
+      "name": "acting agent is recorded in the audit",
+      "principal": "aliceBot",
+      "query": { "op": "count", "entity": "orders" },
+      "expect": {
+        "plan": {
+          "op": "count",
+          "entity": "orders",
+          "where": { "field": "tenantId", "op": "eq", "value": "t1" },
+          "minGroupSize": null,
+          "notices": [],
+          "audit": { "sub": "u_alice", "act": "support_bot", "rule": "orders-staff" }
+        }
+      }
+    },
+    {
+      "type": "plan",
+      "name": "not over a present claim matches",
+      "principal": "dana",
+      "query": { "op": "count", "entity": "customers" },
+      "expect": {
+        "plan": {
+          "op": "count",
+          "entity": "customers",
+          "where": { "field": "tenantId", "op": "eq", "value": "t1" },
+          "minGroupSize": null,
+          "notices": [],
+          "audit": { "sub": "u_dana", "act": null, "rule": "customers-support-count" }
+        }
+      }
+    },
+    {
+      "type": "plan",
+      "name": "not over a missing claim is unknown and does not match",
+      "principal": "erin",
+      "query": { "op": "count", "entity": "customers" },
+      "expect": { "error": { "code": "FORBIDDEN", "path": [] } }
+    },
+    {
+      "type": "plan",
+      "name": "empty string claim fails closed",
+      "principal": "blank",
+      "query": { "op": "find", "entity": "orders", "fields": ["id"] },
+      "expect": { "error": { "code": "FORBIDDEN", "path": [] } }
+    },
+    {
+      "type": "plan",
+      "name": "inherited property names are unknown entities",
+      "principal": "alice",
+      "query": { "op": "find", "entity": "constructor", "fields": ["id"] },
+      "expect": { "error": { "code": "UNKNOWN_ENTITY", "path": ["entity"] } }
+    },
+    {
+      "type": "plan",
+      "name": "inherited property names are unknown fields",
+      "principal": "alice",
+      "query": { "op": "find", "entity": "orders", "fields": ["id", "constructor"] },
+      "expect": { "error": { "code": "UNKNOWN_FIELD", "path": ["fields", 1] } }
+    },
+    {
+      "type": "plan",
+      "name": "raw query nested past the depth bound is refused before parsing",
+      "principal": "alice",
+      "query": { "op": "find", "entity": "orders", "fields": [[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[["id"]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]] },
+      "expect": { "error": { "code": "QUERY_TOO_COMPLEX", "path": [] } }
+    },
+    {
+      "type": "shape",
+      "name": "rows are projected to the plan and relations nested",
+      "plan": {
+        "op": "find",
+        "entity": "orders",
+        "select": ["id", "status"],
+        "joins": [
+          {
+            "relation": "customer",
+            "entity": "customers",
+            "from": "customerId",
+            "to": "id",
+            "select": ["name"],
+            "where": null,
+            "rule": "customers-staff"
+          }
+        ],
+        "where": null,
+        "orderBy": [],
+        "limit": 20,
+        "offset": 0,
+        "notices": [],
+        "audit": { "sub": "u_alice", "act": null, "rule": "orders-staff" }
+      },
+      "raw": {
+        "rows": [
+          { "id": "o1", "status": "open", "tenantId": "t1", "customerId": "c1", "customer": { "name": "Ann", "email": "ann@example.com" } },
+          { "id": "o2", "customer": null }
+        ]
+      },
+      "expect": {
+        "result": {
+          "op": "find",
+          "rows": [
+            { "id": "o1", "status": "open", "customer": { "name": "Ann" } },
+            { "id": "o2", "status": null, "customer": null }
+          ],
+          "notices": []
+        }
+      }
+    },
+    {
+      "type": "shape",
+      "name": "rows beyond the limit are truncated",
+      "plan": {
+        "op": "find",
+        "entity": "orders",
+        "select": ["id"],
+        "joins": [],
+        "where": null,
+        "orderBy": [],
+        "limit": 1,
+        "offset": 0,
+        "notices": [],
+        "audit": { "sub": "u_alice", "act": null, "rule": "orders-staff" }
+      },
+      "raw": { "rows": [{ "id": "o1" }, { "id": "o2" }] },
+      "expect": { "result": { "op": "find", "rows": [{ "id": "o1" }], "notices": ["ROWS_TRUNCATED"] } }
+    },
+    {
+      "type": "shape",
+      "name": "small counts are suppressed",
+      "plan": {
+        "op": "count",
+        "entity": "employees",
+        "where": null,
+        "minGroupSize": 5,
+        "notices": [],
+        "audit": { "sub": "u_bob", "act": null, "rule": "employees-hr-count" }
+      },
+      "raw": { "count": 3 },
+      "expect": { "result": { "op": "count", "count": null, "suppressed": true, "notices": ["SMALL_GROUP_SUPPRESSED"] } }
+    },
+    {
+      "type": "shape",
+      "name": "counts at the threshold are returned",
+      "plan": {
+        "op": "count",
+        "entity": "employees",
+        "where": null,
+        "minGroupSize": 5,
+        "notices": [],
+        "audit": { "sub": "u_bob", "act": null, "rule": "employees-hr-count" }
+      },
+      "raw": { "count": 5 },
+      "expect": { "result": { "op": "count", "count": 5, "suppressed": false, "notices": [] } }
+    },
+    {
+      "type": "shape",
+      "name": "zero is never suppressed",
+      "plan": {
+        "op": "count",
+        "entity": "employees",
+        "where": null,
+        "minGroupSize": 5,
+        "notices": [],
+        "audit": { "sub": "u_bob", "act": null, "rule": "employees-hr-count" }
+      },
+      "raw": { "count": 0 },
+      "expect": { "result": { "op": "count", "count": 0, "suppressed": false, "notices": [] } }
+    },
+    {
+      "type": "shape",
+      "name": "malformed adapter output is an error",
+      "plan": {
+        "op": "find",
+        "entity": "orders",
+        "select": ["id"],
+        "joins": [],
+        "where": null,
+        "orderBy": [],
+        "limit": 20,
+        "offset": 0,
+        "notices": [],
+        "audit": { "sub": "u_alice", "act": null, "rule": "orders-staff" }
+      },
+      "raw": { "rows": "nope" },
+      "expect": { "error": { "code": "INVALID_RESULT" } }
+    }
+  ]
+}
