@@ -1,0 +1,21 @@
+{
+  "name": "wardql-monorepo",
+  "private": true,
+  "license": "Apache-2.0",
+  "author": "Saembit LLC",
+  "type": "module",
+  "packageManager": "pnpm@11.26.0",
+  "scripts": {
+    "build": "pnpm -r build",
+    "test": "pnpm -r test",
+    "typecheck": "tsc -p tsconfig.json && pnpm -r typecheck",
+    "spec:gen": "tsx scripts/gen-spec.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "tsdown": "^0.23.7",
+    "tsx": "^4.20.0",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.0"
+  }
+}
