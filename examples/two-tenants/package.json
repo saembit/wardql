@@ -1,0 +1,23 @@
+{
+  "name": "wardql-example-two-tenants",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Runnable wardql demo: two tenants, one prompt injected agent, answers that stay scoped",
+  "license": "Apache-2.0",
+  "author": "Saembit LLC",
+  "type": "module",
+  "scripts": {
+    "start": "tsx src/main.ts",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "^0.5.16",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@wardql/core": "workspace:*",
+    "@wardql/drizzle": "workspace:*",
+    "@wardql/mcp": "workspace:*",
+    "drizzle-orm": "^0.45.4",
+    "jose": "^6.2.13"
+  }
+}

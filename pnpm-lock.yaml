@@ -24,6 +24,30 @@ importers:
         specifier: ^5.1.0
         version: 5.1.0(@types/node@26.6.6)(@vitest/coverage-v8@5.1.0)(vite@8.3.6(@types/node@26.6.6)(esbuild@0.28.2)(tsx@4.23.15))
 
+  examples/two-tenants:
+    dependencies:
+      '@electric-sql/pglite':
+        specifier: ^0.5.16
+        version: 0.5.16
+      '@modelcontextprotocol/sdk':
+        specifier: ^1.32.2
+        version: 1.32.2(zod@4.6.7)
+      '@wardql/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@wardql/drizzle':
+        specifier: workspace:*
+        version: link:../../packages/drizzle
+      '@wardql/mcp':
+        specifier: workspace:*
+        version: link:../../packages/mcp
+      drizzle-orm:
+        specifier: ^0.45.4
+        version: 0.45.4(@electric-sql/pglite@0.5.16)
+      jose:
+        specifier: ^6.2.13
+        version: 6.2.16
+
   packages/core:
     dependencies:
       zod:
