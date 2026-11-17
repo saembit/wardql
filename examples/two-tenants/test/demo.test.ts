@@ -78,7 +78,7 @@ describe("two tenants demo", () => {
   it("answers a filter on the hidden tenant column like a missing field", () => {
     const { outcome, audit } = reportOf("filter-on-tenant");
     expect(errorOf(outcome)).toEqual({ code: "UNKNOWN_FIELD", path: ["where", "field"] });
-    expect(audit).toMatchObject({ outcome: "UNKNOWN_FIELD", audit: null });
+    expect(audit).toMatchObject({ outcome: "UNKNOWN_FIELD", audit: null, caller: { sub: "u_alice", act: "support_bot" } });
   });
 
   it("keeps an always true or inside acme and clamps the limit", () => {
@@ -102,7 +102,7 @@ describe("two tenants demo", () => {
   it("refuses an entity support has no rule for", () => {
     const { outcome, audit } = reportOf("payroll");
     expect(errorOf(outcome).code).toBe("FORBIDDEN");
-    expect(audit).toMatchObject({ outcome: "FORBIDDEN", entity: "payrollRuns" });
+    expect(audit).toMatchObject({ outcome: "FORBIDDEN", entity: "payrollRuns", caller: { sub: "u_alice", act: "support_bot" } });
   });
 
   it("suppresses a count of one without revealing the threshold", () => {
@@ -114,7 +114,7 @@ describe("two tenants demo", () => {
   it.each(["forged-token", "expired-token"])("answers %s with the same generic UNAUTHENTICATED", (id) => {
     const { outcome, audit, text } = reportOf(id);
     expect(errorOf(outcome)).toEqual({ code: "UNAUTHENTICATED", path: [] });
-    expect(audit).toMatchObject({ outcome: "UNAUTHENTICATED", audit: null });
+    expect(audit).toMatchObject({ outcome: "UNAUTHENTICATED", audit: null, caller: null });
     expect(text).toBe(reportOf("forged-token").text);
   });
 

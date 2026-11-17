@@ -66,6 +66,18 @@ describe("query errors the model can fix", () => {
     expect(harness.events[0]).toMatchObject({ audit: null, entity: "orders", op: "find", outcome: "FORBIDDEN" });
   });
 
+  it("attributes a refused query to the verified caller", async () => {
+    const carol = toPrincipal("carol");
+    harness = await createHarness({ resolvePrincipal: async () => ok(carol) });
+    await harness.call({ op: "find", entity: "orders", fields: ["id", "customerId"] });
+
+    expect(harness.events[0]).toMatchObject({
+      caller: { sub: carol.sub, act: carol.act ?? null },
+      audit: null,
+      outcome: "FIELD_FORBIDDEN",
+    });
+  });
+
   it("passes a malformed query error through with its code and path", async () => {
     harness = await createHarness();
     const outcome = await harness.call({ ...FIND_ORDERS, where: { field: "total", op: "between", value: 1 } });
@@ -151,7 +163,7 @@ describe("authentication", () => {
 
     expect(outcome.isError).toBe(true);
     expect(outcome.body).toEqual({ code: "UNAUTHENTICATED", message: "Authentication failed", path: [] });
-    expect(harness.events[0]).toMatchObject({ audit: null, outcome: "UNAUTHENTICATED" });
+    expect(harness.events[0]).toMatchObject({ caller: null, audit: null, outcome: "UNAUTHENTICATED" });
     expect(JSON.stringify(harness.events)).not.toContain("u_alice");
   });
 

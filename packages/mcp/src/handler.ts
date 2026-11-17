@@ -1,7 +1,7 @@
 import type { RequestHandlerExtra } from "@modelcontextprotocol/sdk/shared/protocol.js";
 import type { CallToolResult, ServerNotification, ServerRequest } from "@modelcontextprotocol/sdk/types.js";
 import { fail, wardError, type Plan, type Principal, type QueryResult, type Result, type Ward, type WardError } from "@wardql/core";
-import { emitAudit, type AuditHooks, type WardAuditEvent } from "./audit";
+import { emitAudit, type AuditCaller, type AuditHooks, type WardAuditEvent } from "./audit";
 import { isWithheldCode, toModelError, unauthenticatedError } from "./errors";
 
 /** What the MCP SDK hands a tool handler: `authInfo`, `requestId`, `sessionId`, `signal`, and more */
@@ -20,6 +20,7 @@ export interface WardHandlerOptions extends AuditHooks {
 }
 
 interface PipelineState {
+  readonly principal: Principal | null;
   readonly plan: Plan | null;
   readonly result: Result<QueryResult>;
 }
@@ -59,17 +60,17 @@ async function executeSafely(options: WardHandlerOptions, plan: Plan): Promise<R
 async function runPipeline(options: WardHandlerOptions, args: unknown, extra: WardRequestExtra): Promise<PipelineState> {
   const [principalError, principal] = await resolveSafely(options, extra);
   if (principalError) {
-    return { plan: null, result: fail(principalError) };
+    return { principal: null, plan: null, result: fail(principalError) };
   }
   const [planError, plan] = options.ward.plan(principal, args);
   if (planError) {
-    return { plan: null, result: fail(planError) };
+    return { principal, plan: null, result: fail(planError) };
   }
   const [executeError, raw] = await executeSafely(options, plan);
   if (executeError) {
-    return { plan, result: fail(executeError) };
+    return { principal, plan, result: fail(executeError) };
   }
-  return { plan, result: options.ward.shape(plan, raw) };
+  return { principal, plan, result: options.ward.shape(plan, raw) };
 }
 
 // Before a plan exists the entity and op come from untrusted arguments, so only known names are kept
@@ -86,10 +87,16 @@ function readTarget(ward: Ward, args: unknown, plan: Plan | null): Pick<WardAudi
   return { entity: isKnownEntity ? entity : null, op: op === "find" || op === "count" ? op : null };
 }
 
+// Refused queries are still attributed, the verified caller is known before planning
+function toCaller(principal: Principal | null): AuditCaller | null {
+  return principal ? { sub: principal.sub, act: principal.act ?? null } : null;
+}
+
 function toAuditEvent(ward: Ward, args: unknown, extra: WardRequestExtra, state: PipelineState, startedAt: number): WardAuditEvent {
   const [error] = state.result;
   return {
     requestId: extra.requestId,
+    caller: toCaller(state.principal),
     audit: state.plan?.audit ?? null,
     ...readTarget(ward, args, state.plan),
     outcome: error ? error.code : "ok",
@@ -112,7 +119,7 @@ async function runSafely(options: WardHandlerOptions, args: unknown, extra: Ward
     return await runPipeline(options, args, extra);
   } catch (error: unknown) {
     reportError(options, error, "internal");
-    return { plan: null, result: fail(UNEXPECTED_ERROR) };
+    return { principal: null, plan: null, result: fail(UNEXPECTED_ERROR) };
   }
 }
 

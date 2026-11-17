@@ -2,10 +2,18 @@ import type { Audit, ErrorCode, WardError } from "@wardql/core";
 
 export type AuditOutcome = "ok" | ErrorCode;
 
+/** The verified user and the agent acting for them */
+export interface AuditCaller {
+  readonly sub: string;
+  readonly act: string | null;
+}
+
 /** What happened to one tool call. It never carries rows, query values, or tokens */
 export interface WardAuditEvent {
   /** The JSON-RPC request id from the MCP transport */
   readonly requestId?: string | number;
+  /** Who made the call, set whenever the principal verified, including refused queries. Null when authentication failed */
+  readonly caller: AuditCaller | null;
   /** Who asked, which agent acted for them, and which rule allowed it. Null when no plan was made */
   readonly audit: Audit | null;
   /** The entity queried, null unless it names a catalog entity */

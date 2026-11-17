@@ -24,7 +24,8 @@ function describeOutcome(outcome: ToolOutcome): string[] {
 
 // durationMs is left out on purpose, it is the one field that changes between runs
 function describeAudit(event: WardAuditEvent): string {
-  const who = event.audit ? `sub=${event.audit.sub} act=${event.audit.act ?? "-"} rule=${event.audit.rule}` : "sub=- act=- rule=-";
+  const caller = event.caller ? `sub=${event.caller.sub} act=${event.caller.act ?? "-"}` : "sub=- act=-";
+  const who = `${caller} rule=${event.audit?.rule ?? "-"}`;
   return `requestId=${event.requestId} ${who} entity=${event.entity ?? "-"} op=${event.op ?? "-"} outcome=${event.outcome}`;
 }
 

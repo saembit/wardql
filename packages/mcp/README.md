@@ -40,7 +40,7 @@ import { createDrizzleExecutor } from "@wardql/drizzle";
 import { principalFromJWT, registerWardTool } from "@wardql/mcp";
 
 const ward = createWard({ catalog, policy });
-const executor = createDrizzleExecutor({ db, tables });
+const executor = createDrizzleExecutor({ db, tables, catalog: ward.catalog });
 const verifyJWT = principalFromJWT({
   jwks: new URL("https://issuer.example/.well-known/jwks.json"),
   issuer: "https://issuer.example",
@@ -78,9 +78,9 @@ Bad options throw a `WardConfigError` when you call `principalFromJWT`, since th
 
 | Outcome | What the model gets | What `onAudit` gets |
 |---|---|---|
-| ok | the shaped result as JSON text | `outcome: "ok"`, `audit` from the plan |
-| query error (`INVALID_REQUEST`, `FORBIDDEN`, `UNKNOWN_FIELD`, ...) | `isError` with `{code, message, path}` | `outcome: <code>` |
-| `UNAUTHENTICATED` | `isError`, generic message | `outcome: "UNAUTHENTICATED"`, `audit: null` |
+| ok | the shaped result as JSON text | `outcome: "ok"`, `caller`, `audit` from the plan |
+| query error (`INVALID_REQUEST`, `FORBIDDEN`, `UNKNOWN_FIELD`, ...) | `isError` with `{code, message, path}` | `outcome: <code>`, `caller` (who tried), `audit: null` |
+| `UNAUTHENTICATED` | `isError`, generic message | `outcome: "UNAUTHENTICATED"`, `caller: null`, `audit: null` |
 | `EXECUTION_FAILED`, `ADAPTER_MISCONFIGURED`, `INVALID_RESULT` | `isError`, the code and a generic message | `outcome: <code>`, plus the real error in `error` |
 
 The handler never throws. An exception inside `resolvePrincipal` or `execute` becomes a generic error for the model and is handed to `onError(error, stage)`. `onAudit` is awaited before the result goes back, and if it throws, the error goes to `onAuditError` and the call still answers.
