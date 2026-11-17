@@ -1,0 +1,49 @@
+{
+  "name": "@wardql/ai-sdk",
+  "version": "0.0.0",
+  "description": "Vercel AI SDK adapter for wardql: a policy-scoped query tool built per request for a verified principal",
+  "license": "Apache-2.0",
+  "author": "Saembit LLC",
+  "type": "module",
+  "sideEffects": false,
+  "files": [
+    "LICENSE",
+    "NOTICE",
+    "dist"
+  ],
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.mts",
+        "import": "./dist/index.mjs"
+      }
+    }
+  },
+  "scripts": {
+    "build": "tsdown",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@wardql/core": "workspace:*"
+  },
+  "peerDependencies": {
+    "ai": "^7.0.0"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.5.16",
+    "@vitest/coverage-v8": "^5.1.0",
+    "@wardql/drizzle": "workspace:*",
+    "ai": "7.0.173",
+    "drizzle-orm": "^0.45.4"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/saembit/wardql.git",
+    "directory": "packages/ai-sdk"
+  }
+}

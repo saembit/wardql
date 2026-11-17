@@ -87,6 +87,7 @@ const [shapeError, result] = ward.shape(plan, await adapter.execute(plan));
 | `spec/schemas/` | JSON Schemas, generated from the Zod source with `pnpm spec:gen` |
 | `spec/conformance/` | fixtures every implementation must pass |
 | `packages/core` | `@wardql/core`, the reference planner |
+| `packages/ai-sdk` | `@wardql/ai-sdk`, a Vercel AI SDK tool built per request |
 
 ## 🛠️ Development
 
@@ -104,6 +105,7 @@ pnpm spec:gen    # regenerate spec/schemas after changing a Zod schema
 - [x] `@wardql/core`
 - [x] `@wardql/drizzle` Postgres adapter
 - [x] `@wardql/mcp` server and JWT verification helper
+- [x] `@wardql/ai-sdk` Vercel AI SDK tool
 - [ ] Demo: two tenants and a failing prompt injection
 - [ ] `@wardql/prisma`, `@wardql/trpc`, Cedar/OPA policy engines
 - [ ] Core in dusk compiled to WASM, Geas policies

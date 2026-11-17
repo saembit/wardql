@@ -1,0 +1,95 @@
+import { fail, wardError, type Plan, type Principal, type QueryResult, type Result, type Ward, type WardError } from "@wardql/core";
+import { isWithheldCode } from "./errors";
+
+export type FailureStage = "execute" | "shape" | "internal";
+
+export interface PipelineOptions {
+  readonly ward: Ward;
+  /** The principal the host verified for this request, already parsed */
+  readonly principal: Principal;
+  /** Runs a plan, for example `createDrizzleExecutor(...).execute` */
+  readonly execute: (plan: Plan) => Promise<Result<unknown>>;
+  /** Receives the real cause of every failure the model only sees a generic message for */
+  readonly onError?: (error: unknown, stage: FailureStage) => void;
+}
+
+export interface PipelineState {
+  readonly plan: Plan | null;
+  readonly result: Result<QueryResult>;
+}
+
+const UNEXPECTED_ERROR = wardError("EXECUTION_FAILED", "The tool hit an unexpected exception");
+
+/**
+ * Hands a failure to the host's `onError` hook, for server side logging only
+ * @params options - the pipeline options carrying the hook
+ * @params error - the thrown value or the withheld wardql error
+ * @params stage - where it happened
+ * @returns {void} - nothing, a throwing hook is ignored
+ */
+export function reportError(options: PipelineOptions, error: unknown, stage: FailureStage): void {
+  try {
+    options.onError?.(error, stage);
+  } catch {
+    // A broken logger must not turn a tool result into a thrown error
+  }
+}
+
+// Returned errors the model cannot fix are logged too, not only thrown ones
+function reportWithheld(options: PipelineOptions, error: WardError, stage: FailureStage): void {
+  if (isWithheldCode(error.code)) {
+    reportError(options, error, stage);
+  }
+}
+
+async function executeSafely(options: PipelineOptions, plan: Plan): Promise<Result<unknown>> {
+  try {
+    const [error, raw] = await options.execute(plan);
+    if (error) {
+      reportWithheld(options, error, "execute");
+      return fail(error);
+    }
+    return [null, raw];
+  } catch (error: unknown) {
+    // Thrown driver errors can echo SQL and values, so only the hook sees the original
+    reportError(options, error, "execute");
+    return fail(wardError("EXECUTION_FAILED", "The executor threw an exception"));
+  }
+}
+
+function shapeSafely(options: PipelineOptions, plan: Plan, raw: unknown): Result<QueryResult> {
+  const [error, shaped] = options.ward.shape(plan, raw);
+  if (error) {
+    reportWithheld(options, error, "shape");
+    return fail(error);
+  }
+  return [null, shaped];
+}
+
+async function runSteps(options: PipelineOptions, input: unknown): Promise<PipelineState> {
+  const [planError, plan] = options.ward.plan(options.principal, input);
+  if (planError) {
+    return { plan: null, result: fail(planError) };
+  }
+  const [executeError, raw] = await executeSafely(options, plan);
+  if (executeError) {
+    return { plan, result: fail(executeError) };
+  }
+  return { plan, result: shapeSafely(options, plan, raw) };
+}
+
+/**
+ * Runs plan, execute, shape for one tool call. It never throws, an unexpected exception
+ * becomes a generic EXECUTION_FAILED and the original goes to `onError`
+ * @params options - the ward, the verified principal, the executor, and the error hook
+ * @params input - the untrusted tool input the model wrote
+ * @returns {Promise<PipelineState>} - the plan when one was made, and `[error, result]`
+ */
+export async function runPipeline(options: PipelineOptions, input: unknown): Promise<PipelineState> {
+  try {
+    return await runSteps(options, input);
+  } catch (error: unknown) {
+    reportError(options, error, "internal");
+    return { plan: null, result: fail(UNEXPECTED_ERROR) };
+  }
+}
