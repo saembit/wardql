@@ -1,9 +1,10 @@
-import { fail, fromZodError, ok, planSchema, type CountPlan, type Plan, type Result } from "@wardql/core";
+import { fail, fromZodError, ok, planSchema, WardConfigError, type Catalog, type CountPlan, type Plan, type Result } from "@wardql/core";
 import { count } from "drizzle-orm";
 import { columnsOf, resolveTable, type TableMap } from "./columns";
 import { toExecutionError } from "./errors";
 import { translateFilter } from "./filter";
 import { runFind, type DrizzlePgDatabase } from "./find";
+import { checkDrizzleMapping } from "./mapping";
 
 /** Raw adapter output, the input to core's `shapeResult` */
 export type DrizzleOutput = { readonly rows: Record<string, unknown>[] } | { readonly count: number };
@@ -13,6 +14,8 @@ export interface DrizzleExecutorOptions {
   readonly db: DrizzlePgDatabase;
   /** Catalog entity name to pgTable. Catalog fields map to columns by JS property name */
   readonly tables: TableMap;
+  /** When given, every catalog entity and field must be mapped, checked once at creation */
+  readonly catalog?: Catalog;
   /** Receives the raw database error for server side logging, it is never returned to the caller */
   readonly onError?: (error: unknown, plan: Plan) => void;
 }
@@ -49,9 +52,15 @@ function reportError(options: DrizzleExecutorOptions, error: unknown, plan: Plan
  * Creates an executor that runs wardql plans against Postgres through Drizzle
  * @params options - the database, the entity to table map, and an optional error hook
  * @returns {DrizzleExecutor} - `execute(plan)` resolving to `[error, { rows } | { count }]`
+ * @throws {WardConfigError} - when `catalog` is given and an entity or field has no table or column
  */
 export function createDrizzleExecutor(options: DrizzleExecutorOptions): DrizzleExecutor {
   const { db, tables } = options;
+  // A missing mapping is a startup bug, so it throws here like other config errors
+  const [mappingError] = options.catalog ? checkDrizzleMapping(options.catalog, tables) : ok(undefined);
+  if (mappingError) {
+    throw new WardConfigError(mappingError);
+  }
 
   const execute = async (plan: Plan): Promise<Result<DrizzleOutput>> => {
     // Plans normally come straight from core, but never trust the shape at a boundary

@@ -21,7 +21,8 @@ export interface DemoServerOptions {
  */
 export function createDemoServer(options: DemoServerOptions): McpServer {
   const ward = createWard({ catalog, policy });
-  const executor = createDrizzleExecutor({ db: options.db, tables });
+  // Passing the catalog checks every entity and field is mapped before the server starts
+  const executor = createDrizzleExecutor({ db: options.db, tables, catalog: ward.catalog });
   const verifyJWT = principalFromJWT({ secret: options.secret, issuer: ISSUER, audience: AUDIENCE });
 
   const server = new McpServer({ name: "two-tenants", version: "0.0.0" });
