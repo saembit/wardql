@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createWard, toJSONValue } from "../src";
+import { createWard, shapeResult, toJSONValue, type CountPlan, type FindPlan } from "../src";
 
 const catalog = {
   entities: {
@@ -113,5 +113,109 @@ describe("toJSONValue hardening", () => {
 
   it("encodes binary as base64", () => {
     expect(toJSONValue(new Uint8Array([104, 105]))).toBe("aGk=");
+  });
+});
+
+describe("relations over a policy denied key", () => {
+  const relationCatalog = {
+    entities: {
+      people: { fields: { id: { type: "string" }, name: { type: "string" } } },
+      notes: {
+        fields: {
+          id: { type: "string" },
+          authorId: { type: "string" },
+          ownerId: { type: "string", exposed: false },
+          body: { type: "string" },
+        },
+        relations: {
+          author: { kind: "one", entity: "people", from: "authorId", to: "id" },
+          owner: { kind: "one", entity: "people", from: "ownerId", to: "id" },
+        },
+      },
+    },
+  } as const;
+  const peopleRule = { id: "people", entity: "people", actions: ["find"] };
+
+  function relationWard(notesRule: Record<string, unknown>) {
+    return createWard({ catalog: relationCatalog, policy: { rules: [{ id: "notes", entity: "notes", actions: ["find"], ...notesRule }, peopleRule] } as never });
+  }
+
+  it.each([
+    ["a deny list", { fields: { deny: ["authorId"] } }],
+    ["an allow list that leaves the key out", { fields: { allow: ["id", "body"] } }],
+  ])("refuses a relation whose key is denied by %s", (_label, notesRule) => {
+    const [error] = relationWard(notesRule).plan(principal, { op: "find", entity: "notes", fields: ["id", "author.id"] });
+    expect(error?.code).toBe("FIELD_FORBIDDEN");
+    expect(error?.path).toEqual(["fields", 1]);
+  });
+
+  it("keeps a relation over a hidden key usable when policy does not deny it", () => {
+    const [error, plan] = relationWard({ fields: { deny: ["body"] } }).plan(principal, { op: "find", entity: "notes", fields: ["owner.name"] });
+    expect(error).toBeNull();
+    expect(plan).toMatchObject({ joins: [{ relation: "owner", from: "ownerId" }] });
+  });
+
+  it("needs a hidden key named in an allow list to keep its relation", () => {
+    const query = { op: "find", entity: "notes", fields: ["owner.name"] };
+    expect(relationWard({ fields: { allow: ["id"] } }).plan(principal, query)[0]?.code).toBe("FIELD_FORBIDDEN");
+    expect(relationWard({ fields: { allow: ["id", "ownerId"] } }).plan(principal, query)[0]).toBeNull();
+  });
+
+  it("leaves relations over a denied key out of the tool description", () => {
+    const description = relationWard({ fields: { deny: ["authorId"] } }).tool(principal).description;
+    expect(description).not.toContain("author -> people");
+    expect(description).toContain("owner -> people");
+  });
+});
+
+describe("count suppression", () => {
+  const countPlan: CountPlan = { op: "count", entity: "docs", where: null, minGroupSize: 5, notices: [], audit: { sub: "u1", act: null, rule: "r" } };
+
+  it.each([0, 1, 4])("suppresses a count of %i below the group size, zero included", (count) => {
+    const [, result] = shapeResult(countPlan, { count });
+    expect(result).toMatchObject({ count: null, suppressed: true, notices: [{ code: "SMALL_GROUP_SUPPRESSED" }] });
+  });
+
+  it("reports zero when no group size is set", () => {
+    expect(shapeResult({ ...countPlan, minGroupSize: null }, { count: 0 })[1]).toMatchObject({ count: 0, suppressed: false });
+  });
+});
+
+describe("shaping refuses nested values in scalar fields", () => {
+  const findPlan: FindPlan = {
+    op: "find",
+    entity: "docs",
+    select: ["id"],
+    joins: [{ relation: "author", entity: "people", from: "authorId", to: "id", select: ["name"], where: null, rule: "r" }],
+    where: null,
+    orderBy: [],
+    limit: 5,
+    offset: 0,
+    notices: [],
+    audit: { sub: "u1", act: null, rule: "r" },
+  };
+
+  it.each([
+    ["an object in a root field", { id: { secret: "ssn-123" } }],
+    ["an array in a root field", { id: ["a", "b"] }],
+    ["an object in a joined field", { id: "d1", author: { name: { tenantId: "t2" } } }],
+  ])("refuses %s", (_label, row) => {
+    const [error] = shapeResult(findPlan, { rows: [row] });
+    expect(error?.code).toBe("INVALID_RESULT");
+  });
+
+  it("keeps dates, bigints, and binary as JSON scalars", () => {
+    const rows = [
+      { id: new Date("2026-01-02T03:04:05.000Z"), author: { name: 7n } },
+      { id: new Uint8Array([104, 105]), author: { name: new Uint8Array([104, 105]).buffer } },
+    ];
+    const [error, result] = shapeResult(findPlan, { rows });
+    expect(error).toBeNull();
+    expect(result).toMatchObject({
+      rows: [
+        { id: "2026-01-02T03:04:05.000Z", author: { name: 7 } },
+        { id: "aGk=", author: { name: "aGk=" } },
+      ],
+    });
   });
 });

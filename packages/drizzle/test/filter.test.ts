@@ -73,6 +73,22 @@ describe("translateFilter", () => {
     expect(render({ field: "createdAt", op: "lt", value: "2024-03-01T02:00:00+02:00" }).params).toEqual(["2024-03-01T00:00:00.000Z"]);
   });
 
+  it.each(["Asia/Tokyo", "America/New_York"])("binds a datetime with no offset as UTC under TZ=%s", (zone) => {
+    const originalTZ = process.env.TZ;
+    process.env.TZ = zone;
+    try {
+      // Make sure the zone really applied, otherwise the test proves nothing
+      expect(new Date(2024, 2, 1).getTimezoneOffset()).not.toBe(0);
+      expect(render({ field: "createdAt", op: "lt", value: "2024-03-01T10:30" }).params).toEqual(["2024-03-01T10:30:00.000Z"]);
+    } finally {
+      if (originalTZ === undefined) {
+        delete process.env.TZ;
+      } else {
+        process.env.TZ = originalTZ;
+      }
+    }
+  });
+
   it("returns an error tuple for an unmapped column", () => {
     const [error, condition] = translateFilter({ and: [{ field: "constructor", op: "eq", value: "x" }] }, scope);
     expect(condition).toBeNull();

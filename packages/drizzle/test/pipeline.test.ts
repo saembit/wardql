@@ -117,7 +117,8 @@ describe("count", () => {
     expect(await runQuery(store, HR_T1, { op: "count", entity: "employees" })).toMatchObject({ count: 6, suppressed: false });
     expect(await runQuery(store, HR_T1, byDepartment("eng"))).toMatchObject({ count: 5, suppressed: false });
     expect(await runQuery(store, HR_T1, byDepartment("ops"))).toMatchObject({ count: null, suppressed: true });
-    expect(await runQuery(store, HR_T1, byDepartment("legal"))).toMatchObject({ count: 0, suppressed: false });
+    // Zero is suppressed too, otherwise 0 versus suppressed would say whether anyone matches
+    expect(await runQuery(store, HR_T1, byDepartment("legal"))).toMatchObject({ count: null, suppressed: true });
   });
 });
 

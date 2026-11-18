@@ -1,10 +1,10 @@
 import { getOwn } from "../schema/common";
 import { wardError, type WardError } from "../errors";
-import { matchRule, resolveRowFilter, visibleFields } from "../policy/access";
+import { canFollowRelation, matchRule, resolveRowFilter, visibleFields } from "../policy/access";
 import { fail, ok, type Result } from "../result";
 import type { Catalog } from "../schema/catalog";
 import type { Join } from "../schema/plan";
-import type { Policy } from "../schema/policy";
+import type { Policy, Rule } from "../schema/policy";
 import type { Principal } from "../schema/principal";
 import { resolveField, type FieldScope } from "../validate/fields";
 
@@ -18,6 +18,8 @@ interface SelectContext {
   readonly policy: Policy;
   readonly principal: Principal;
   readonly scope: FieldScope;
+  /** The rule that matched the root entity, its field access decides which relations open */
+  readonly rule: Rule;
 }
 
 function forbiddenRelation(relation: string, index: number): WardError {
@@ -29,6 +31,11 @@ function buildJoin(ctx: SelectContext, relationName: string, index: number): Res
   const relation = getOwn(ctx.scope.entity.relations, relationName);
   if (!relation) {
     return fail(wardError("UNKNOWN_FIELD", `\`${ctx.scope.entityName}\` has no relation \`${relationName}\``, ["fields", index]));
+  }
+
+  // The target's `to` field would echo the key, so a key the root rule denies closes the relation
+  if (!canFollowRelation(ctx.rule, relation)) {
+    return fail(forbiddenRelation(relationName, index));
   }
 
   const target = getOwn(ctx.catalog.entities, relation.entity);
@@ -49,7 +56,7 @@ function buildJoin(ctx: SelectContext, relationName: string, index: number): Res
 
 /**
  * Splits requested fields into root columns and relation joins, checking each against policy
- * @params ctx - catalog, policy, principal, and the root entity scope
+ * @params ctx - catalog, policy, principal, the root entity scope, and the rule that matched it
  * @params fields - deduplicated field paths from the query
  * @returns {Result<Selection>} - root select list and joins in first appearance order
  */

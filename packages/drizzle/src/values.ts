@@ -1,10 +1,8 @@
-import { fail, ok, type ErrorPath, type Result, type Scalar } from "@wardql/core";
+import { fail, ok, parseDatetime, type ErrorPath, type Result, type Scalar } from "@wardql/core";
 import type { PgColumn } from "drizzle-orm/pg-core";
 import { malformedPlanError } from "./errors";
 
 const LIKE_SPECIAL_PATTERN = /[\\%_]/g;
-const HAS_TIME_PATTERN = /T\d{2}:\d{2}/;
-const HAS_OFFSET_PATTERN = /(Z|[+-]\d{2}:\d{2})$/;
 
 /**
  * Escapes LIKE wildcards so a user string only ever matches literally.
@@ -14,12 +12,6 @@ const HAS_OFFSET_PATTERN = /(Z|[+-]\d{2}:\d{2})$/;
  */
 export function escapeLikePattern(text: string): string {
   return text.replace(LIKE_SPECIAL_PATTERN, (special) => `\\${special}`);
-}
-
-// A time with no offset is read as UTC so results never depend on the server timezone
-function parseDatetime(text: string): Date {
-  const isLocalTime = HAS_TIME_PATTERN.test(text) && !HAS_OFFSET_PATTERN.test(text);
-  return new Date(isLocalTime ? `${text}Z` : text);
 }
 
 /**
@@ -35,6 +27,7 @@ export function toColumnValue(column: PgColumn, value: Scalar, path: ErrorPath):
     return ok(value);
   }
 
+  // Core reads a time with no offset as UTC, so results never depend on the server timezone
   const date = parseDatetime(value);
   if (Number.isNaN(date.getTime())) {
     return fail(malformedPlanError("Expected an ISO 8601 datetime string", path));

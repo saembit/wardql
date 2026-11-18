@@ -136,6 +136,36 @@ describe("principalFromJWT with HS256", () => {
   });
 });
 
+describe("principalFromJWT with a typ check", () => {
+  const strict = principalFromJWT({ secret: SECRET, issuer: ISSUER, audience: AUDIENCE, typ: "at+jwt" });
+
+  async function signTyped(typ?: string): Promise<string> {
+    return new SignJWT({ roles: ["staff"] })
+      .setProtectedHeader(typ === undefined ? { alg: "HS256" } : { alg: "HS256", typ })
+      .setIssuer(ISSUER)
+      .setAudience(AUDIENCE)
+      .setSubject("u_alice")
+      .setExpirationTime("5m")
+      .sign(SECRET);
+  }
+
+  it.each(["at+jwt", "application/at+jwt"])("accepts an access token typed %s", async (typ) => {
+    expect(await strict(await signTyped(typ))).toEqual([null, { sub: "u_alice", claims: { roles: ["staff"] } }]);
+  });
+
+  it.each([
+    ["an ID token", "id_token+jwt"],
+    ["a plain JWT", "JWT"],
+    ["a token with no typ", undefined],
+  ])("refuses %s replayed as an access token", async (_label, typ) => {
+    expect((await strict(await signTyped(typ)))[0]).toEqual(GENERIC_ERROR);
+  });
+
+  it("leaves typ unchecked by default", async () => {
+    expect((await verify(await signTyped("id_token+jwt")))[0]).toBeNull();
+  });
+});
+
 describe("principalFromJWT with a JWKS", () => {
   it("verifies an ES256 token against an inline key set", async () => {
     const { publicKey, privateKey } = await generateKeyPair("ES256");
@@ -166,6 +196,8 @@ describe("principalFromJWT options", () => {
     ["a short secret", { ...base, secret: "too-short" }],
     ["neither key", { ...base }],
     ["both keys", { ...base, secret: SECRET, jwks: { keys: [] } }],
+    ["an empty typ", { ...base, secret: SECRET, typ: "" }],
+    ["a typ that is not a string", { ...base, secret: SECRET, typ: ["at+jwt"] as unknown as string }],
   ])("throws at startup for %s", (_label, options) => {
     expect(() => principalFromJWT(options)).toThrow(WardConfigError);
   });

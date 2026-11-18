@@ -4,6 +4,7 @@ import { fail, ok, type Result } from "../result";
 import type { Catalog, EntityDefinition } from "./catalog";
 import { actionSchema, deepFreeze, getOwn, identifierSchema, scalarSchema } from "./common";
 import { filterValueSchema, isComparison, makeFilterSchema, type FilterNode, type FilterValue } from "./filter";
+import { checkConditionShape } from "../validate/condition";
 import { principalPathSchema } from "./principal";
 
 export const principalRefSchema = z.strictObject({ $principal: principalPathSchema });
@@ -56,8 +57,21 @@ function checkFieldNames(entity: EntityDefinition, names: readonly string[], pat
   return unknown ? wardError("INVALID_POLICY", `Unknown field \`${unknown}\``, path) : null;
 }
 
+// A rule that grants find hands out the rows themselves, so a count threshold on it protects nothing
+function checkGroupSize(rule: Rule, path: (string | number)[]): WardError | null {
+  if (rule.minGroupSize === undefined || !rule.actions.includes("find")) {
+    return null;
+  }
+  const message = "minGroupSize only applies to count, move it to a rule that does not grant find";
+  return wardError("INVALID_POLICY", message, [...path, "minGroupSize"]);
+}
+
 function checkRule(catalog: Catalog, rule: Rule, index: number): WardError | null {
   const path = ["rules", index];
+  const conditionError = rule.when ? checkConditionShape(rule.when, [...path, "when"]) : null;
+  if (conditionError) {
+    return conditionError;
+  }
   if (rule.entity === "*") {
     const isScoped = rule.rowFilter || rule.fields || rule.maxLimit || rule.minGroupSize;
     return isScoped
@@ -74,7 +88,8 @@ function checkRule(catalog: Catalog, rule: Rule, index: number): WardError | nul
   const accessFields = rule.fields ? ("allow" in rule.fields ? rule.fields.allow : rule.fields.deny) : [];
   return (
     checkFieldNames(entity, rowFields, [...path, "rowFilter"]) ??
-    checkFieldNames(entity, accessFields, [...path, "fields"])
+    checkFieldNames(entity, accessFields, [...path, "fields"]) ??
+    checkGroupSize(rule, path)
   );
 }
 

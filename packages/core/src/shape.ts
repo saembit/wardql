@@ -1,14 +1,14 @@
 import { z } from "zod";
-import { wardError } from "./errors";
+import { wardError, type WardError } from "./errors";
 import { fail, ok, type Result } from "./result";
 import type { CountResult, FindResult, QueryResult } from "./schema/envelope";
-import type { CountPlan, FindPlan, Notice, Plan } from "./schema/plan";
+import type { CountPlan, FindPlan, Join, Notice, Plan } from "./schema/plan";
 
 type JSONValue = z.infer<ReturnType<typeof z.json>>;
 type Row = Record<string, unknown>;
 
 /**
- * Converts adapter values (Dates, bigints, nested objects) into plain JSON
+ * Converts adapter values (Dates, bigints, binary, nested objects) into plain JSON
  * @params value - a raw column value
  * @returns {JSONValue} - the JSON safe value
  */
@@ -47,6 +47,9 @@ function convert(value: unknown, seen: WeakSet<object>): JSONValue {
   if (ArrayBuffer.isView(value)) {
     return toBase64(new Uint8Array(value.buffer, value.byteOffset, value.byteLength));
   }
+  if (value instanceof ArrayBuffer) {
+    return toBase64(new Uint8Array(value));
+  }
 
   // Cycles from ORM back references become null instead of recursing forever
   if (seen.has(value)) {
@@ -64,17 +67,52 @@ function isRow(value: unknown): value is Row {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-function pick(row: Row, keys: readonly string[]): Record<string, JSONValue> {
-  return Object.fromEntries(keys.map((key) => [key, toJSONValue(row[key])]));
+type ProjectedRow = Record<string, JSONValue>;
+
+function nestedValueError(): WardError {
+  return wardError("INVALID_RESULT", "Adapter returned an object or array for a scalar field");
+}
+
+// Catalog fields are all scalars, so a nested value under one is an adapter bug that could carry anything
+function pick(row: Row, keys: readonly string[]): Result<ProjectedRow> {
+  const entries = keys.map((key) => [key, toJSONValue(row[key])] as const);
+  const isNested = entries.some(([, value]) => value !== null && typeof value === "object");
+  return isNested ? fail(nestedValueError()) : ok(Object.fromEntries(entries));
+}
+
+function pickJoin(row: Row, join: Join): Result<ProjectedRow | null> {
+  const related = row[join.relation];
+  return isRow(related) ? pick(related, join.select) : ok(null);
 }
 
 // Projects to exactly what the plan selected, so a sloppy adapter can never leak extra columns
-function projectRow(plan: FindPlan, row: Row): Record<string, JSONValue> {
-  const joined = plan.joins.map((join) => {
-    const related = row[join.relation];
-    return [join.relation, isRow(related) ? pick(related, join.select) : null] as const;
-  });
-  return { ...pick(row, plan.select), ...Object.fromEntries(joined) };
+function projectRow(plan: FindPlan, row: Row): Result<ProjectedRow> {
+  const [rootError, projected] = pick(row, plan.select);
+  if (rootError) {
+    return fail(rootError);
+  }
+
+  const joined: [string, ProjectedRow | null][] = [];
+  for (const join of plan.joins) {
+    const [joinError, related] = pickJoin(row, join);
+    if (joinError) {
+      return fail(joinError);
+    }
+    joined.push([join.relation, related]);
+  }
+  return ok({ ...projected, ...Object.fromEntries(joined) });
+}
+
+function projectRows(plan: FindPlan, rows: readonly Row[]): Result<ProjectedRow[]> {
+  const projected: ProjectedRow[] = [];
+  for (const row of rows) {
+    const [error, shaped] = projectRow(plan, row);
+    if (error) {
+      return fail(error);
+    }
+    projected.push(shaped);
+  }
+  return ok(projected);
 }
 
 function shapeFind(plan: FindPlan, raw: unknown): Result<FindResult> {
@@ -83,15 +121,16 @@ function shapeFind(plan: FindPlan, raw: unknown): Result<FindResult> {
     return fail(wardError("INVALID_RESULT", "Adapter must return { rows: object[] }"));
   }
 
+  const [projectError, projected] = projectRows(plan, rows.slice(0, plan.limit));
+  if (projectError) {
+    return fail(projectError);
+  }
+
   const isTruncated = rows.length > plan.limit;
   const notices: Notice[] = isTruncated
     ? [{ code: "ROWS_TRUNCATED", message: `Only the first ${plan.limit} rows were returned` }]
     : [];
-  return ok({
-    op: "find",
-    rows: rows.slice(0, plan.limit).map((row) => projectRow(plan, row)),
-    notices: [...plan.notices, ...notices],
-  });
+  return ok({ op: "find", rows: projected, notices: [...plan.notices, ...notices] });
 }
 
 function shapeCount(plan: CountPlan, raw: unknown): Result<CountResult> {
@@ -100,8 +139,9 @@ function shapeCount(plan: CountPlan, raw: unknown): Result<CountResult> {
     return fail(wardError("INVALID_RESULT", "Adapter must return { count: non negative integer }"));
   }
 
-  // Tiny groups are suppressed so counts cannot single out individuals
-  const isSuppressed = plan.minGroupSize !== null && count > 0 && count < plan.minGroupSize;
+  // Every count under the threshold is suppressed, zero included, otherwise 0 versus suppressed
+  // tells whether anyone matches and a binary search recovers one person's value
+  const isSuppressed = plan.minGroupSize !== null && count < plan.minGroupSize;
   if (!isSuppressed) {
     return ok({ op: "count", count, suppressed: false, notices: [...plan.notices] });
   }

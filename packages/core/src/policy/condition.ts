@@ -2,7 +2,7 @@ import { isScalar, type Operator, type Scalar } from "../schema/common";
 import { isComparison, type FilterValue } from "../schema/filter";
 import type { Condition } from "../schema/policy";
 import { readPrincipalPath, type Principal } from "../schema/principal";
-import { isDatetime } from "../validate/values";
+import { isDatetime, parseDatetime } from "../validate/datetime";
 
 /** Three valued truth: null means unknown, which happens when a claim is missing */
 export type Truth = boolean | null;
@@ -11,7 +11,8 @@ function toComparable(input: unknown): number | null {
   if (typeof input === "number") {
     return Number.isFinite(input) ? input : null;
   }
-  return typeof input === "string" && isDatetime(input) ? Date.parse(input) : null;
+  // A datetime with no offset is UTC, so matching never depends on the server's timezone
+  return typeof input === "string" && isDatetime(input) ? parseDatetime(input).getTime() : null;
 }
 
 // Numbers compare numerically, ISO datetimes by instant, anything else is unknown

@@ -76,6 +76,8 @@ The catalog declares what exists. Fields have `type`, optional `values` (enum on
 
 Relations are many to one only in v0.1: `{ "kind": "one", "entity": "customers", "from": "customerId", "to": "id" }`.
 
+Now a relation is a window onto its `from` key, since selecting `customer.id` hands back exactly the value of `customerId`. So a relation is only usable when the root rule does not deny `from` (see 5 and 6). A `from` key that is hidden (`exposed: false`) but not denied by policy keeps the relation usable, because defining the relation is the catalog author saying that link is fine to follow. The consequence is that a relation over a hidden key reveals the key's value through the target's `to` field whenever the target's rule lets the principal see `to`. So do not define relations over keys you want kept secret.
+
 `limits` (all optional): `defaultLimit` 20, `maxLimit` 100, `maxOffset` 10000, `maxFields` 50, `maxOrderBy` 3, `maxFilterDepth` 5, `maxFilterNodes` 32, `maxInValues` 100. Entities may override `defaultLimit` and `maxLimit`.
 
 ## 5. Policy
@@ -88,20 +90,29 @@ A rule matches when its `entity` equals the query entity (or is `*`), its `actio
 {
   "id": "orders-staff",
   "entity": "orders",
-  "actions": ["find", "count"],
+  "actions": ["find"],
   "when": { "field": "claims.roles", "op": "contains", "value": "staff" },
   "rowFilter": { "field": "tenantId", "op": "eq", "value": { "$principal": "claims.tenantId" } },
   "fields": { "deny": ["internalNotes"] },
-  "maxLimit": 50,
+  "maxLimit": 50
+}
+{
+  "id": "orders-staff-count",
+  "entity": "orders",
+  "actions": ["count"],
+  "when": { "field": "claims.roles", "op": "contains", "value": "staff" },
+  "rowFilter": { "field": "tenantId", "op": "eq", "value": { "$principal": "claims.tenantId" } },
+  "fields": { "deny": ["internalNotes"] },
   "minGroupSize": 5
 }
 ```
 
 - `when` uses the filter grammar, but `field` is a principal path: `sub`, `act`, or `claims.<key>[.<key>...]`. Paths walk own keys only, so `claims.constructor` is missing unless the token really carries a `constructor` claim. See 5.1 for how a condition is evaluated.
+- Every comparison in `when` is shape checked when the policy is parsed: `isNull` takes `true` or `false`, `in` and `nin` a non empty array of scalars, every other operator a single scalar. Anything else is `INVALID_POLICY` with a path to the comparison's `value`, for example `["rules", 0, "when", "and", 1, "value"]`. A malformed comparison would otherwise evaluate to a definite false, so a deny rule built on it would quietly never fire.
 - `rowFilter` uses the filter grammar over entity fields (hidden ones included). Values may be `{ "$principal": "<path>" }`, substituted at plan time. A resolved array is copied into the plan, never shared with the principal or the policy, and literal arrays in the policy are copied the same way.
 - **Fail closed.** If a `$principal` path is missing, is `null`, is an object, is an empty array, is an empty string, is an array containing an empty string, or gives a value that does not type check against the field, the query is `FORBIDDEN`. So a missing claim can never widen access, and neither can a blank one, since `""` would turn `contains` or `startsWith` into match everything.
-- `fields` is either `{ "allow": [...] }` or `{ "deny": [...] }` over exposed fields. A denied field cannot be selected, filtered, or sorted (`FIELD_FORBIDDEN`), which blocks inference through filters.
-- `maxLimit` caps `limit`. `minGroupSize` suppresses `count` results (see 7).
+- `fields` is either `{ "allow": [...] }` or `{ "deny": [...] }` over exposed fields. A denied field cannot be selected, filtered, or sorted (`FIELD_FORBIDDEN`), which blocks inference through filters. A field is denied when a deny list names it or an allow list leaves it out, and that goes for a relation's `from` key too: a denied key closes every relation built on it (see 4). Hidden fields can be named in either list, so a rule with an allow list must name a hidden relation key to keep that relation usable.
+- `maxLimit` caps `limit`. `minGroupSize` suppresses `count` results (see 7). It is `INVALID_POLICY` (path `["rules", <index>, "minGroupSize"]`) on a rule whose `actions` include `find`, since `find` returns the rows themselves and the threshold would protect nothing. Give counts a rule of their own.
 - Wildcard (`*`) rules cannot have `rowFilter`, `fields`, `maxLimit`, or `minGroupSize`.
 - **No unreachable rules.** A rule is `INVALID_POLICY` (path `["rules", <index>]`) when an earlier rule with no `when` has the same entity (or `*`) and lists every action the later rule lists. That earlier rule always matches first, so the later one is dead code, and dead code in a policy usually means somebody thinks a rule applies when it never does. An earlier rule that has a `when` never shadows anything, since its condition may not hold.
 - Rule ids must be unique (`INVALID_POLICY`).
@@ -125,7 +136,7 @@ Operators on principal attributes:
 | `in`, `nin` | the attribute is a scalar and is (or is not) in the literal array |
 | `contains` | the attribute is an array and has the value as a member. Array membership only, there is no substring matching, so `"superadmin"` never contains `"admin"` |
 | `startsWith` | both are strings and the attribute starts with the value |
-| `lt`, `lte`, `gt`, `gte` | both are finite numbers, compared numerically, or both are ISO 8601 datetime strings, compared by instant (so `2026-01-01T01:00:00+01:00` and `2026-01-01T00:00:00Z` are the same instant). Plain strings, mixed types, and anything else never match |
+| `lt`, `lte`, `gt`, `gte` | both are finite numbers, compared numerically, or both are ISO 8601 datetime strings, compared by instant (so `2026-01-01T01:00:00+01:00` and `2026-01-01T00:00:00Z` are the same instant). A datetime with no offset is UTC, never the host's local time, so rule matching does not depend on the server's timezone. Plain strings, mixed types, and anything else never match |
 | `isNull` | the attribute is missing (value `true`) or present (value `false`) |
 
 ## 6. Planning
@@ -139,7 +150,7 @@ Given a catalog, policy, principal, and untrusted query, `plan` proceeds in this
 5. Match a rule for `(entity, op)`. `FORBIDDEN`
 6. Resolve the row filter. `FORBIDDEN` (fail closed)
 7. Check filter depth and size, then every comparison: field, use, operator, value. `QUERY_TOO_COMPLEX`, `UNKNOWN_FIELD`, `FIELD_FORBIDDEN`, `INVALID_FIELD_USE`, `UNSUPPORTED_OPERATOR`, `TYPE_MISMATCH`
-8. For `find`: field count and offset limits come before step 5. Then selected fields in order. A relation field matches a `find` rule on the related entity, and that rule's row filter and field access apply to the join. Then `orderBy`, then the limit.
+8. For `find`: field count and offset limits come before step 5. Then selected fields in order. A relation field needs the root rule not to deny the relation's `from` key, otherwise it is `FIELD_FORBIDDEN` with the path of that relation field in `fields`. Then it matches a `find` rule on the related entity, and that rule's row filter and field access apply to the join. Then `orderBy`, then the limit.
 
 The plan's `where` is the row filter alone, the user filter alone, or `{ "and": [rowFilter, userFilter] }` when both exist, row filter first. Adapters must apply `where` exactly and must apply each join's `where` to the joined rows, so a related row the principal cannot see comes back as `null` rather than filtering out the parent.
 
@@ -155,9 +166,9 @@ Names coming from the query (entities, fields, relations) are looked up as own k
 
 So the tool definition handed to the LLM (name, description, and query JSON Schema) is part of the access surface too, since it tells the model what exists.
 
-- The host-facing tool helper (`ward.tool(principal, options?)` in TypeScript, where options is `{ name?: string, detail?: "full" | "entities" }`) requires a principal. The description lists only the entities the principal can reach, the actions it can use on each, the fields its matched rule lets it see, and only the relations whose target entity it can `find`. The query schema's `entity` enum is narrowed to the same entities. When nothing is reachable the description says so. Detail defaults to `"full"`; `"entities"` omits fields and relations while keeping the same principal scope. A custom name goes in the options object, for example `ward.tool(principal, { name: "store_query" })`.
+- The host-facing tool helper (`ward.tool(principal, options?)` in TypeScript, where options is `{ name?: string, detail?: "full" | "entities" }`) requires a principal. The description lists only the entities the principal can reach, the actions it can use on each, the fields its matched rule lets it see, and only the relations it could actually select: the root entity's `find` rule does not deny the relation's `from` key, and the principal can `find` the target entity. The query schema's `entity` enum is narrowed to the same entities. When nothing is reachable the description says so. Detail defaults to `"full"`; `"entities"` omits fields and relations while keeping the same principal scope. A custom name goes in the options object, for example `ward.tool(principal, { name: "store_query" })`.
 - Called on a catalog alone with no policy and principal (`describeTool(catalog)` in TypeScript), it describes every exposed field, relation, and action. That is a developer view of the whole catalog, for docs and debugging, and must not be handed to an LLM acting for a user.
-- Hidden (`exposed: false`) fields never appear in either view.
+- Hidden (`exposed: false`) fields never appear in either view. A relation over a hidden key is still listed when the rules above allow it, which is the catalog author's choice (see 4).
 
 ## 7. Shaping results
 
@@ -165,11 +176,13 @@ Adapters return `{ "rows": [...] }` for `find` or `{ "count": n }` for `count`. 
 
 - Each row is projected to exactly `select` plus one nested object (or `null`) per join, projected to that join's `select`. Extra columns an adapter returned are dropped, missing ones become `null`.
 - Rows past `limit` are dropped (notice `ROWS_TRUNCATED`).
-- If `minGroupSize` is set and `0 < count < minGroupSize`, the result is `{ "count": null, "suppressed": true }` (notice `SMALL_GROUP_SUPPRESSED`). The notice message must not reveal the threshold, otherwise the LLM learns the bound it is being kept under.
-- Malformed adapter output is `INVALID_RESULT`.
+- If `minGroupSize` is set and `count < minGroupSize`, zero included, the result is `{ "count": null, "suppressed": true }` (notice `SMALL_GROUP_SUPPRESSED`). The notice message must not reveal the threshold, otherwise the LLM learns the bound it is being kept under. Zero is suppressed on purpose: if it came back as `0`, then "0 versus suppressed" would say whether anybody matches, and a binary search over one person's salary (`name eq X and salary gte N`) would recover it in about 20 counts.
+- Malformed adapter output is `INVALID_RESULT`. Catalog fields are all scalars, so an object or array under any selected field, root or joined, makes the whole result `INVALID_RESULT` rather than handing the nested value to the model. Values are converted to JSON first (dates to ISO strings, big integers to numbers or strings, binary to base64), so those pass.
 - `shape` never throws. Any unexpected failure while shaping becomes `INVALID_RESULT`.
 
 Now `minGroupSize` protects a single count, not a series of them. Someone who can count everyone in sales (40) and everyone in sales hired before March (39) can subtract the two and learn about a group of one, even though neither count was small. This differencing attack is a known limitation of 0.1 (see 10); if it matters for your data, deny the fields that allow narrow slices with the rule's `fields`, or do not grant `count` on that entity at all.
+
+So suppression also does not stop padding. Someone who knows a group of five (say, everyone in ops) can count `department eq "ops" or (name eq X and salary gte N)`, and the answer is 5 or 6, both above the threshold, so the target's bit comes back unsuppressed. Same advice as for differencing.
 
 ## 8. Errors and notices
 
@@ -214,6 +227,7 @@ Each file in `conformance/` is a suite: a catalog, a policy, named principals, a
 
 - `"type": "plan"` cases give a principal (a name or an inline object) and a query, and expect either a `plan` or an `error`.
 - `"type": "shape"` cases give a plan and raw adapter output, and expect a `result` or an `error`.
+- `"type": "policy"` cases give a policy of their own, parsed against the suite's catalog, and expect an `error`. They pin the checks that run when a policy is parsed rather than during a query.
 
 When comparing, notices are reduced to their codes, and error `path` is checked only when the case gives one.
 
@@ -224,4 +238,5 @@ Writes, aggregates beyond `count`, filtering or sorting on relation fields, to-m
 ### Known limitations
 
 - **Count differencing.** `minGroupSize` suppresses each small count on its own, it does not stop a caller from combining several counts (A minus B) to learn about a smaller group. Rate limiting and auditing at the host make this slower and visible, not impossible.
+- **Count padding.** Suppression does not stop a caller from combining a group it already knows with a target through `or` (known group or target) so the count crosses the threshold and the target's contribution shows up as plus one (see 7). Same mitigations as differencing.
 - **Entity existence is disclosed** through `UNKNOWN_ENTITY` versus `FORBIDDEN` (see 8). Accepted, since entity names are not secret.

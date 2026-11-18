@@ -18,7 +18,7 @@ It also ships **principalFromJWT**, a small [`jose`](https://github.com/panva/jo
 
 - **registerWardTool**: one tool on a shared server, planned per call for whoever the transport authenticated.
 - **createSessionServer**: one server per authenticated session, with a description tailored to that user.
-- **principalFromJWT**: signature, `exp`, `nbf`, `iss`, and `aud` checks, RFC 8693 `act.sub` mapped to `Principal.act`.
+- **principalFromJWT**: signature, `exp`, `nbf`, `iss`, and `aud` checks, an optional `typ` check, RFC 8693 `act.sub` mapped to `Principal.act`.
 - **Errors the model can use**: wardql errors come back as `{code, message, path}` so the model fixes its query in one retry.
 - **Nothing leaks**: host and adapter failures are generic for the model, the detail only goes to your host hooks.
 - **Audit events**: who asked, which agent acted, which rule allowed it, how long it took. No rows, no query values, no tokens.
@@ -68,6 +68,7 @@ const [error, principal] = await verifyJWT(token);
 
 - Pass exactly one of `jwks` (a `URL`, an inline key set, or a jose key resolver) or `secret` (at least 32 bytes).
 - `algorithms` is an allow list. Without it, a secret accepts `HS256` only and a JWKS accepts the asymmetric algorithms only. `none` is never accepted, and neither is HMAC against a JWKS, so a public key can't be replayed as a shared secret.
+- `typ` is optional and unchecked by default. Set `typ: "at+jwt"` when your issuer mints RFC 9068 access tokens, then an ID token from the same issuer (same signing key, often the same audience) can't be replayed as an access token, since its `typ` header doesn't match. jose compares it case insensitively and ignores an `application/` prefix.
 - `sub` and `exp` are required. `act`, when present, must be an object with a `sub`, otherwise the token is refused rather than treated as the user acting directly.
 - Everything except `iss`, `sub`, `aud`, `exp`, `nbf`, `iat`, `jti`, and `act` lands in `Principal.claims`, or pass `mapClaims(payload)` to build the claims yourself.
 - Every failure is the same `UNAUTHENTICATED` error with the same message, so expired and forged tokens can't be told apart. Use `onError` if you want the real cause in your own logs.

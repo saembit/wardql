@@ -1,6 +1,6 @@
 import { fail, ok, parsePrincipal, unauthenticatedError, type Principal, type Result } from "@wardql/core";
 import { jwtVerify, type JWTPayload } from "jose";
-import { resolveAlgorithms, resolveKey, type JWTKey, type JWTKeyOptions } from "./jwt-options";
+import { resolveAlgorithms, resolveKey, resolveTokenType, type JWTKey, type JWTKeyOptions } from "./jwt-options";
 
 export interface PrincipalFromJWTOptions extends JWTKeyOptions {
   /** Expected `iss`, a token from any other issuer is refused */
@@ -9,6 +9,11 @@ export interface PrincipalFromJWTOptions extends JWTKeyOptions {
   readonly audience: string | readonly string[];
   /** Builds `Principal.claims` from the verified payload instead of the default mapping */
   readonly mapClaims?: (payload: JWTPayload) => Record<string, unknown>;
+  /**
+   * Expected `typ` header, unchecked when unset. `at+jwt` (RFC 9068) stops an ID token from the
+   * same issuer being replayed as an access token. jose ignores case and an `application/` prefix
+   */
+  readonly typ?: string;
   /** Allowed clock skew in seconds for `exp` and `nbf`, defaults to 0 */
   readonly clockToleranceSeconds?: number;
   /** Receives the underlying failure for server side logging. It can carry claim values, never return it */
@@ -59,13 +64,21 @@ function toPrincipal(payload: JWTPayload, options: PrincipalFromJWTOptions): Res
   return ok(principal);
 }
 
-async function verifyToken(token: string, key: JWTKey, algorithms: string[], options: PrincipalFromJWTOptions) {
+interface VerifySettings {
+  readonly key: JWTKey;
+  readonly algorithms: string[];
+  readonly typ: string | undefined;
+}
+
+async function verifyToken(token: string, settings: VerifySettings, options: PrincipalFromJWTOptions) {
+  const { key, algorithms, typ } = settings;
   const verifyOptions = {
     issuer: [...[options.issuer].flat()],
     audience: [...[options.audience].flat()],
     algorithms,
     requiredClaims: REQUIRED_CLAIMS,
     clockTolerance: options.clockToleranceSeconds ?? 0,
+    ...(typ === undefined ? {} : { typ }),
   };
   // The two branches only differ in which jose overload they pick
   return typeof key === "function" ? jwtVerify(token, key, verifyOptions) : jwtVerify(token, key, verifyOptions);
@@ -81,15 +94,19 @@ function reportError(options: PrincipalFromJWTOptions, error: unknown): void {
 
 /**
  * Builds a verifier that turns a bearer JWT into a wardql principal. It checks the signature,
- * `exp`, `nbf`, `iss`, and `aud`, maps `sub` to `Principal.sub` and the RFC 8693 `act.sub` to
- * `Principal.act`, and puts the remaining non registered claims in `Principal.claims`
- * @params options - `jwks` or `secret`, `issuer`, `audience`, and optional `algorithms` and `mapClaims`
+ * `exp`, `nbf`, `iss`, `aud`, and `typ` when one is configured, maps `sub` to `Principal.sub`
+ * and the RFC 8693 `act.sub` to `Principal.act`, and puts the remaining non registered claims
+ * in `Principal.claims`
+ * @params options - `jwks` or `secret`, `issuer`, `audience`, and optional `algorithms`, `typ`, and `mapClaims`
  * @throws {WardConfigError} - when the key or algorithm options are unsafe, a startup bug
  * @returns {VerifyJWT} - async `(token) => [error, principal]`, every failure is the same UNAUTHENTICATED error
  */
 export function principalFromJWT(options: PrincipalFromJWTOptions): VerifyJWT {
-  const key = resolveKey(options);
-  const algorithms = resolveAlgorithms(options);
+  const settings: VerifySettings = {
+    key: resolveKey(options),
+    algorithms: resolveAlgorithms(options),
+    typ: resolveTokenType(options.typ),
+  };
 
   return async (token) => {
     if (typeof token !== "string" || token.length === 0) {
@@ -97,7 +114,7 @@ export function principalFromJWT(options: PrincipalFromJWTOptions): VerifyJWT {
     }
 
     try {
-      const { payload } = await verifyToken(token, key, algorithms, options);
+      const { payload } = await verifyToken(token, settings, options);
       return toPrincipal(payload, options);
     } catch (error: unknown) {
       // Expired, bad signature, wrong audience, and a throwing mapClaims all look the same on purpose.

@@ -1,6 +1,6 @@
 import { wardError } from "../errors";
 import { fail, ok, type Result } from "../result";
-import type { Catalog, EntityDefinition } from "../schema/catalog";
+import type { Catalog, EntityDefinition, RelationDefinition } from "../schema/catalog";
 import { getOwn, isScalar, type Action, type Scalar } from "../schema/common";
 import { isComparison, type Filter, type FilterValue } from "../schema/filter";
 import type { Policy, PolicyFilter, PolicyValue, Rule } from "../schema/policy";
@@ -53,6 +53,32 @@ export function visibleFields(entity: EntityDefinition, rule: Rule): ReadonlySet
   }
   const denied = new Set(rule.fields.deny);
   return new Set(exposed.filter((name) => !denied.has(name)));
+}
+
+/**
+ * Says whether a rule's field access list denies a field, either by naming it in `deny` or by
+ * leaving it out of `allow`. Hidden fields count too, so an allow list must name a hidden
+ * relation key to keep that relation usable
+ * @params rule - the matched rule
+ * @params name - the field name
+ * @returns {boolean} - true when the rule denies the field
+ */
+export function isFieldDenied(rule: Rule, name: string): boolean {
+  if (!rule.fields) {
+    return false;
+  }
+  return "allow" in rule.fields ? !rule.fields.allow.includes(name) : rule.fields.deny.includes(name);
+}
+
+/**
+ * Says whether a relation can be followed under the root entity's rule. Following a relation
+ * reveals its `from` key through the target's `to` field, so a denied key closes the relation
+ * @params rule - the rule that matched the root entity
+ * @params relation - the relation definition
+ * @returns {boolean} - true when the relation's key is not denied
+ */
+export function canFollowRelation(rule: Rule, relation: RelationDefinition): boolean {
+  return !isFieldDenied(rule, relation.from);
 }
 
 function isUsableClaim(value: unknown): value is Scalar {

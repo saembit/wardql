@@ -20,9 +20,18 @@ export const policy: PolicyInput = {
       maxLimit: MAX_ORDER_LIMIT,
     },
     {
+      // Support looks customers up by name, which the customer.name join on orders needs
+      id: "customers-support-lookup",
+      entity: "customers",
+      actions: ["find"],
+      when: hasRole("support"),
+      rowFilter: OWN_TENANT,
+    },
+    {
+      // A count threshold only means something on a rule that can't list the rows, so counts get their own rule
       id: "customers-support",
       entity: "customers",
-      actions: ["find", "count"],
+      actions: ["count"],
       when: hasRole("support"),
       rowFilter: OWN_TENANT,
       minGroupSize: MIN_CUSTOMER_GROUP_SIZE,

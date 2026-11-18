@@ -1,8 +1,8 @@
 import { z } from "zod";
-import { matchRule, visibleFields } from "./policy/access";
+import { canFollowRelation, matchRule, visibleFields } from "./policy/access";
 import type { Catalog, EntityDefinition, FieldDefinition } from "./schema/catalog";
 import { ACTIONS, OPERATORS, getOwn, type Action } from "./schema/common";
-import type { Policy } from "./schema/policy";
+import type { Policy, Rule } from "./schema/policy";
 import type { Principal } from "./schema/principal";
 import { makeToolInputSchema } from "./schema/query";
 
@@ -39,10 +39,19 @@ const FILTERS = `Filters: {"field", "op", "value"} combined with {"and": [...]},
 const ERRORS =
   "Errors come back as JSON {code, message, path} where path points into your query. Fix the query and retry, except for FORBIDDEN and FIELD_FORBIDDEN which mean the current user may not see that data.";
 
-function listRelations(entity: EntityDefinition, options: DescribeToolOptions): string[] {
+// Without a policy every relation is listed. With one, only relations the root find rule can follow
+// to a target the principal can find, which is exactly what the planner would accept
+function listRelations(entity: EntityDefinition, options: DescribeToolOptions, findRule?: Rule): string[] {
   const { policy, principal } = options;
+  if (!policy || !principal) {
+    return Object.keys(entity.relations);
+  }
+  if (!findRule) {
+    return [];
+  }
   return Object.entries(entity.relations)
-    .filter(([, relation]) => !policy || !principal || matchRule(policy, principal, relation.entity, "find")[0] === null)
+    .filter(([, relation]) => canFollowRelation(findRule, relation))
+    .filter(([, relation]) => matchRule(policy, principal, relation.entity, "find")[0] === null)
     .map(([name]) => name);
 }
 
@@ -73,7 +82,8 @@ function listVisibleEntities(catalog: Catalog, options: DescribeToolOptions): Vi
     // TODO: Fields can differ per action when find and count match different rules
     const fields = [...visibleFields(entity, first.rule)];
     const actions = allowed.map((entry) => entry.action);
-    return [{ name, entity, actions, fields, relations: listRelations(entity, options) }];
+    const findRule = allowed.find((entry) => entry.action === "find")?.rule;
+    return [{ name, entity, actions, fields, relations: listRelations(entity, options, findRule) }];
   });
 }
 

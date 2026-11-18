@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { evaluateCondition, readPrincipalPath, type Principal } from "../src";
+import { afterEach, describe, expect, it } from "vitest";
+import { evaluateCondition, parseDatetime, readPrincipalPath, type Principal } from "../src";
 import { compareAttribute } from "../src/policy/condition";
 
 const principal: Principal = {
@@ -95,5 +95,33 @@ describe("evaluateCondition", () => {
     expect(evaluateCondition({ not: { and: [missing, isRoot] } }, principal)).toBe(true);
     expect(evaluateCondition({ not: { and: [missing, isStaff] } }, principal)).toBe(false);
     expect(evaluateCondition({ not: { or: [missing, isRoot] } }, principal)).toBe(false);
+  });
+});
+
+describe("offset-less datetimes in conditions", () => {
+  const originalTZ = process.env.TZ;
+  const hired = { sub: "u1", claims: { hiredAt: "2026-01-01T03:00:00" } };
+
+  afterEach(() => {
+    if (originalTZ === undefined) {
+      delete process.env.TZ;
+    } else {
+      process.env.TZ = originalTZ;
+    }
+  });
+
+  it.each(["Asia/Tokyo", "America/New_York", "UTC"])("reads them as UTC under TZ=%s", (zone) => {
+    process.env.TZ = zone;
+    // Make sure the zone really applied, otherwise the test proves nothing
+    const expectedOffset = zone === "UTC" ? 0 : zone === "Asia/Tokyo" ? -540 : 300;
+    expect(new Date(2026, 0, 1).getTimezoneOffset()).toBe(expectedOffset);
+
+    expect(evaluateCondition({ field: "claims.hiredAt", op: "gt", value: "2026-01-01T02:59:59Z" }, hired)).toBe(true);
+    expect(evaluateCondition({ field: "claims.hiredAt", op: "lt", value: "2026-01-01T03:00:01Z" }, hired)).toBe(true);
+    expect(compareAttribute("2026-01-01T00:00:00Z", "gte", "2026-01-01T00:00")).toBe(true);
+    expect(compareAttribute("2026-01-01T00:00:00Z", "lte", "2026-01-01T00:00")).toBe(true);
+    expect(parseDatetime("2026-01-01T03:00:00").toISOString()).toBe("2026-01-01T03:00:00.000Z");
+    expect(parseDatetime("2026-01-01").toISOString()).toBe("2026-01-01T00:00:00.000Z");
+    expect(parseDatetime("2026-01-01T03:00:00+01:00").toISOString()).toBe("2026-01-01T02:00:00.000Z");
   });
 });

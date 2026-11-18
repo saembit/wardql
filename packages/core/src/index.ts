@@ -44,6 +44,7 @@ export { matchRule, resolveRowFilter, visibleFields } from "./policy/access";
 export { planQuery } from "./planner/plan";
 export type { PlanInput } from "./planner/plan";
 export { shapeResult, toJSONValue } from "./shape";
+export { isDatetime, parseDatetime } from "./validate/datetime";
 export { DEFAULT_TOOL_NAME, describeTool } from "./tool";
 export type { DescribeToolOptions, ToolDefinition, ToolDetail } from "./tool";
 export { WardConfigError, createWard } from "./ward";

@@ -23,7 +23,13 @@ export function checkFilterComplexity(filter: Filter, limits: Limits, path: Erro
   return null;
 }
 
-function childEntries(node: Exclude<Filter, { field: string }>, path: ErrorPath): [Filter, ErrorPath][] {
+/**
+ * Lists the children of an and/or/not node with the JSON path of each
+ * @params node - a non comparison filter node
+ * @params path - JSON path of the node
+ * @returns {[Filter, ErrorPath][]} - each child with its path
+ */
+export function childEntries(node: Exclude<Filter, { field: string }>, path: ErrorPath): [Filter, ErrorPath][] {
   if ("not" in node) {
     return [[node.not, [...path, "not"]]];
   }

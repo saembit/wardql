@@ -94,6 +94,65 @@ describe("parsePolicy", () => {
       { rules: [{ id: "a", entity: "*", actions: ["find"], maxLimit: 5 }] },
       ["rules", 0],
     ],
+    [
+      "minGroupSize on a rule that grants find",
+      { rules: [{ id: "a", entity: "users", actions: ["count", "find"], minGroupSize: 3 }] },
+      ["rules", 0, "minGroupSize"],
+    ],
+    [
+      "minGroupSize on a deny rule for find",
+      { rules: [{ id: "a", effect: "deny", entity: "users", actions: ["find"], minGroupSize: 3 }] },
+      ["rules", 0, "minGroupSize"],
+    ],
+    [
+      "isNull without a value in when",
+      { rules: [{ id: "a", entity: "users", actions: ["find"], when: { field: "claims.verified", op: "isNull" } }] },
+      ["rules", 0, "when", "value"],
+    ],
+    [
+      "isNull with a string in when",
+      { rules: [{ id: "a", entity: "users", actions: ["find"], when: { field: "claims.verified", op: "isNull", value: "true" } }] },
+      ["rules", 0, "when", "value"],
+    ],
+    [
+      "eq without a value in when",
+      { rules: [{ id: "a", entity: "users", actions: ["find"], when: { field: "claims.x", op: "eq" } }] },
+      ["rules", 0, "when", "value"],
+    ],
+    [
+      "eq against a list in when",
+      { rules: [{ id: "a", entity: "users", actions: ["find"], when: { field: "claims.x", op: "eq", value: ["a"] } }] },
+      ["rules", 0, "when", "value"],
+    ],
+    [
+      "contains against a list in when",
+      { rules: [{ id: "a", entity: "users", actions: ["find"], when: { field: "claims.roles", op: "contains", value: ["a"] } }] },
+      ["rules", 0, "when", "value"],
+    ],
+    [
+      "in with a scalar in when",
+      { rules: [{ id: "a", entity: "users", actions: ["find"], when: { field: "claims.x", op: "in", value: "a" } }] },
+      ["rules", 0, "when", "value"],
+    ],
+    [
+      "nin with an empty list in when",
+      { rules: [{ id: "a", entity: "users", actions: ["find"], when: { field: "claims.x", op: "nin", value: [] } }] },
+      ["rules", 0, "when", "value"],
+    ],
+    [
+      "a malformed comparison nested in when",
+      {
+        rules: [
+          {
+            id: "a",
+            entity: "users",
+            actions: ["find"],
+            when: { and: [{ field: "sub", op: "eq", value: "u1" }, { not: { field: "claims.level", op: "gt" } }] },
+          },
+        ],
+      },
+      ["rules", 0, "when", "and", 1, "not", "value"],
+    ],
   ])("rejects %s", (_name, input, path) => {
     const [error] = parsePolicy(input, catalog);
     expect(error?.code).toBe("INVALID_POLICY");
@@ -106,6 +165,19 @@ describe("parsePolicy", () => {
       catalog,
     );
     expect(error?.code).toBe("INVALID_POLICY");
+  });
+
+  it("accepts minGroupSize on a count only rule and well formed when values", () => {
+    const when = {
+      and: [
+        { field: "claims.verified", op: "isNull", value: false },
+        { field: "claims.tier", op: "in", value: ["gold", "silver"] },
+        { field: "claims.roles", op: "contains", value: "staff" },
+        { field: "claims.level", op: "gte", value: 2 },
+      ],
+    };
+    const [error] = parsePolicy({ rules: [{ id: "a", entity: "users", actions: ["count"], when, minGroupSize: 3 }] }, catalog);
+    expect(error).toBeNull();
   });
 
   it("accepts row filters over hidden fields", () => {

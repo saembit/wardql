@@ -78,3 +78,19 @@ export function resolveAlgorithms(options: JWTKeyOptions): string[] {
   }
   return [...options.algorithms];
 }
+
+/**
+ * Checks the optional expected `typ` header. Unset leaves the token type unchecked
+ * @params typ - the expected token type, such as `at+jwt` for RFC 9068 access tokens
+ * @throws {WardConfigError} - when `typ` is given but is not a non empty string
+ * @returns {string | undefined} - the type jose must match, or undefined to skip the check
+ */
+export function resolveTokenType(typ: unknown): string | undefined {
+  if (typ === undefined) {
+    return undefined;
+  }
+  if (typeof typ !== "string" || typ.trim().length === 0) {
+    throw misconfigured("`typ` must be a non empty string", "typ");
+  }
+  return typ;
+}

@@ -2,17 +2,12 @@ import { wardError, type ErrorPath, type WardError } from "../errors";
 import type { FieldDefinition, FieldType } from "../schema/catalog";
 import type { Operator, Scalar } from "../schema/common";
 import type { Comparison, FilterValue } from "../schema/filter";
+import { isDatetime } from "./datetime";
 
 const ORDERED_TYPES: ReadonlySet<FieldType> = new Set(["integer", "number", "datetime"]);
 const TEXT_OPERATORS: ReadonlySet<Operator> = new Set(["contains", "startsWith"]);
 const ORDER_OPERATORS: ReadonlySet<Operator> = new Set(["lt", "lte", "gt", "gte"]);
-const SET_OPERATORS: ReadonlySet<Operator> = new Set(["in", "nin"]);
-const ISO_DATETIME_PATTERN =
-  /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})?)?$/;
-
-export function isDatetime(value: string): boolean {
-  return ISO_DATETIME_PATTERN.test(value) && !Number.isNaN(Date.parse(value));
-}
+export const SET_OPERATORS: ReadonlySet<Operator> = new Set(["in", "nin"]);
 
 /**
  * Checks a single scalar against a field's declared type

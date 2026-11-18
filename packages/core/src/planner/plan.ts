@@ -103,7 +103,7 @@ function planFind(input: PlanInput, query: FindQuery, entity: EntityDefinition):
   }
 
   const fields = [...new Set(query.fields)];
-  const [selectError, selection] = planSelection({ ...input, scope: scoped.scope }, fields);
+  const [selectError, selection] = planSelection({ ...input, scope: scoped.scope, rule: scoped.rule }, fields);
   if (selectError) {
     return fail(selectError);
   }

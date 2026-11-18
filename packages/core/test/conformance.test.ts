@@ -20,7 +20,8 @@ interface Suite {
 
 type SuiteCase =
   | { type: "plan"; name: string; principal: string | object; query: unknown; expect: { plan?: unknown; error?: ExpectedError } }
-  | { type: "shape"; name: string; plan: Plan; raw: unknown; expect: { result?: unknown; error?: ExpectedError } };
+  | { type: "shape"; name: string; plan: Plan; raw: unknown; expect: { result?: unknown; error?: ExpectedError } }
+  | { type: "policy"; name: string; policy: unknown; expect: { error: ExpectedError } };
 
 // Notices compare by code only so message wording can differ between implementations
 function normalize<T extends { notices: { code: string }[] }>(value: T): Omit<T, "notices"> & { notices: string[] } {
@@ -49,6 +50,12 @@ describe.each(suiteFiles)("conformance %s", (file) => {
   }
 
   it.each(suite.cases.map((testCase) => [testCase.name, testCase] as const))("%s", (_name, testCase) => {
+    // Policy cases parse a policy of their own against the suite catalog
+    if (testCase.type === "policy") {
+      const [error] = parsePolicy(testCase.policy, catalog);
+      expectError(error, testCase.expect.error);
+      return;
+    }
     if (testCase.type === "plan") {
       const rawPrincipal = typeof testCase.principal === "string" ? suite.principals[testCase.principal] : testCase.principal;
       const [principalError, principal] = parsePrincipal(rawPrincipal);

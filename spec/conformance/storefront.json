@@ -51,6 +51,13 @@
         "when": { "field": "claims.suspended", "op": "eq", "value": true }
       },
       {
+        "id": "deny-ended-contracts",
+        "effect": "deny",
+        "entity": "*",
+        "actions": ["find", "count"],
+        "when": { "field": "claims.contractEndedAt", "op": "lte", "value": "2026-01-01T00:00:00Z" }
+      },
+      {
         "id": "orders-staff",
         "entity": "orders",
         "actions": ["find", "count"],
@@ -73,10 +80,26 @@
         "fields": { "allow": ["id", "status", "total", "createdAt"] }
       },
       {
+        "id": "orders-analyst",
+        "entity": "orders",
+        "actions": ["find"],
+        "when": { "field": "claims.roles", "op": "contains", "value": "analyst" },
+        "rowFilter": { "field": "tenantId", "op": "eq", "value": { "$principal": "claims.tenantId" } },
+        "fields": { "deny": ["customerId", "internalNotes"] }
+      },
+      {
         "id": "customers-staff",
         "entity": "customers",
         "actions": ["find", "count"],
         "when": { "field": "claims.roles", "op": "contains", "value": "staff" },
+        "rowFilter": { "field": "tenantId", "op": "eq", "value": { "$principal": "claims.tenantId" } },
+        "fields": { "deny": ["email"] }
+      },
+      {
+        "id": "customers-analyst",
+        "entity": "customers",
+        "actions": ["find"],
+        "when": { "field": "claims.roles", "op": "contains", "value": "analyst" },
         "rowFilter": { "field": "tenantId", "op": "eq", "value": { "$principal": "claims.tenantId" } },
         "fields": { "deny": ["email"] }
       },
@@ -113,7 +136,11 @@
     "multiTenant": { "sub": "u_multi", "claims": { "tenantId": ["t1", "t2"], "roles": ["staff"] } },
     "dana": { "sub": "u_dana", "claims": { "tenantId": "t1", "roles": ["support"], "contractor": false } },
     "erin": { "sub": "u_erin", "claims": { "tenantId": "t1", "roles": ["support"] } },
-    "blank": { "sub": "u_blank", "claims": { "tenantId": "", "roles": ["staff"] } }
+    "blank": { "sub": "u_blank", "claims": { "tenantId": "", "roles": ["staff"] } },
+    "ivan": { "sub": "u_ivan", "claims": { "tenantId": "t1", "roles": ["analyst"] } },
+    "carolAnalyst": { "sub": "c_carol", "claims": { "tenantId": "t1", "roles": ["customer", "analyst"] } },
+    "frank": { "sub": "u_frank", "claims": { "tenantId": "t1", "roles": ["staff"], "contractEndedAt": "2026-01-01T00:00:00" } },
+    "grace": { "sub": "u_grace", "claims": { "tenantId": "t1", "roles": ["staff"], "contractEndedAt": "2026-01-01T00:00:01" } }
   },
   "cases": [
     {
@@ -344,6 +371,20 @@
       "type": "plan",
       "name": "relation to an entity the principal cannot read is refused",
       "principal": "carol",
+      "query": { "op": "find", "entity": "orders", "fields": ["id", "customer.name"] },
+      "expect": { "error": { "code": "FIELD_FORBIDDEN", "path": ["fields", 1] } }
+    },
+    {
+      "type": "plan",
+      "name": "a relation whose key the root rule denies is refused",
+      "principal": "ivan",
+      "query": { "op": "find", "entity": "orders", "fields": ["id", "customer.id"] },
+      "expect": { "error": { "code": "FIELD_FORBIDDEN", "path": ["fields", 1] } }
+    },
+    {
+      "type": "plan",
+      "name": "a relation whose key is outside the root allow list is refused",
+      "principal": "carolAnalyst",
       "query": { "op": "find", "entity": "orders", "fields": ["id", "customer.name"] },
       "expect": { "error": { "code": "FIELD_FORBIDDEN", "path": ["fields", 1] } }
     },
@@ -649,6 +690,33 @@
     },
     {
       "type": "plan",
+      "name": "a datetime claim with no offset is UTC, so the boundary instant matches",
+      "principal": "frank",
+      "query": { "op": "find", "entity": "orders", "fields": ["id"] },
+      "expect": { "error": { "code": "FORBIDDEN", "path": [] } }
+    },
+    {
+      "type": "plan",
+      "name": "a datetime claim with no offset is UTC, so one second later does not match",
+      "principal": "grace",
+      "query": { "op": "find", "entity": "orders", "fields": ["id"] },
+      "expect": {
+        "plan": {
+          "op": "find",
+          "entity": "orders",
+          "select": ["id"],
+          "joins": [],
+          "where": { "field": "tenantId", "op": "eq", "value": "t1" },
+          "orderBy": [],
+          "limit": 20,
+          "offset": 0,
+          "notices": [],
+          "audit": { "sub": "u_grace", "act": null, "rule": "orders-staff" }
+        }
+      }
+    },
+    {
+      "type": "plan",
       "name": "empty string claim fails closed",
       "principal": "blank",
       "query": { "op": "find", "entity": "orders", "fields": ["id"] },
@@ -765,7 +833,7 @@
     },
     {
       "type": "shape",
-      "name": "zero is never suppressed",
+      "name": "zero is suppressed too, so an empty group looks like a small one",
       "plan": {
         "op": "count",
         "entity": "employees",
@@ -773,6 +841,20 @@
         "minGroupSize": 5,
         "notices": [],
         "audit": { "sub": "u_bob", "act": null, "rule": "employees-hr-count" }
+      },
+      "raw": { "count": 0 },
+      "expect": { "result": { "op": "count", "count": null, "suppressed": true, "notices": ["SMALL_GROUP_SUPPRESSED"] } }
+    },
+    {
+      "type": "shape",
+      "name": "zero is returned when the rule sets no group size",
+      "plan": {
+        "op": "count",
+        "entity": "customers",
+        "where": null,
+        "minGroupSize": null,
+        "notices": [],
+        "audit": { "sub": "u_alice", "act": null, "rule": "customers-staff" }
       },
       "raw": { "count": 0 },
       "expect": { "result": { "op": "count", "count": 0, "suppressed": false, "notices": [] } }
@@ -794,6 +876,59 @@
       },
       "raw": { "rows": "nope" },
       "expect": { "error": { "code": "INVALID_RESULT" } }
+    },
+    {
+      "type": "shape",
+      "name": "an object under a selected field is an error",
+      "plan": {
+        "op": "find",
+        "entity": "orders",
+        "select": ["id"],
+        "joins": [],
+        "where": null,
+        "orderBy": [],
+        "limit": 20,
+        "offset": 0,
+        "notices": [],
+        "audit": { "sub": "u_alice", "act": null, "rule": "orders-staff" }
+      },
+      "raw": { "rows": [{ "id": { "tenantId": "t2", "secret": "x" } }] },
+      "expect": { "error": { "code": "INVALID_RESULT" } }
+    },
+    {
+      "type": "policy",
+      "name": "minGroupSize on a rule that grants find is refused",
+      "policy": { "rules": [{ "id": "customers-all", "entity": "customers", "actions": ["find", "count"], "minGroupSize": 3 }] },
+      "expect": { "error": { "code": "INVALID_POLICY", "path": ["rules", 0, "minGroupSize"] } }
+    },
+    {
+      "type": "policy",
+      "name": "isNull with no value in when is refused",
+      "policy": {
+        "rules": [{ "id": "deny-unverified", "effect": "deny", "entity": "*", "actions": ["find"], "when": { "field": "claims.verified", "op": "isNull" } }]
+      },
+      "expect": { "error": { "code": "INVALID_POLICY", "path": ["rules", 0, "when", "value"] } }
+    },
+    {
+      "type": "policy",
+      "name": "eq with no value in when is refused",
+      "policy": { "rules": [{ "id": "staff", "entity": "orders", "actions": ["find"], "when": { "field": "claims.level", "op": "eq" } }] },
+      "expect": { "error": { "code": "INVALID_POLICY", "path": ["rules", 0, "when", "value"] } }
+    },
+    {
+      "type": "policy",
+      "name": "in with an empty list nested in when is refused",
+      "policy": {
+        "rules": [
+          {
+            "id": "staff",
+            "entity": "orders",
+            "actions": ["find"],
+            "when": { "and": [{ "field": "claims.roles", "op": "contains", "value": "staff" }, { "field": "claims.region", "op": "in", "value": [] }] }
+          }
+        ]
+      },
+      "expect": { "error": { "code": "INVALID_POLICY", "path": ["rules", 0, "when", "and", 1, "value"] } }
     }
   ]
 }
