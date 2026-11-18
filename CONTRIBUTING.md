@@ -49,6 +49,15 @@ conformance fixture, or both.
 Use conventional commits, for example `feat(core): add policy helper` or
 `fix(mcp): reject invalid token claims`.
 
+## 🚀 Releasing
+
+Add a changeset for every user-facing package change with `pnpm changeset`.
+When the release is ready, run `pnpm version-packages` and commit the resulting
+versions and changelogs, then run the manual Release workflow or `pnpm release`.
+
+Publishing must go through pnpm because it rewrites `workspace:*` dependency
+ranges and applies each package's `publishConfig.exports` before packing.
+
 ## 📄 Licensing
 
 Contributions are accepted under Apache-2.0. Under section 5 of the license,

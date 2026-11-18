@@ -9,9 +9,13 @@
     "build": "pnpm -r build",
     "test": "pnpm -r test",
     "typecheck": "tsc -p tsconfig.json && pnpm -r typecheck",
-    "spec:gen": "tsx scripts/gen-spec.ts"
+    "spec:gen": "tsx scripts/gen-spec.ts",
+    "changeset": "changeset",
+    "version-packages": "changeset version",
+    "release": "pnpm build && pnpm test && changeset publish"
   },
   "devDependencies": {
+    "@changesets/cli": "^2.31.1",
     "@types/node": "^26.6.6",
     "tsdown": "^0.23.7",
     "tsx": "^4.20.0",

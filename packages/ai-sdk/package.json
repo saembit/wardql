@@ -1,7 +1,18 @@
 {
   "name": "@wardql/ai-sdk",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Vercel AI SDK adapter for wardql: a policy-scoped query tool built per request for a verified principal",
+  "homepage": "https://github.com/saembit/wardql#readme",
+  "bugs": "https://github.com/saembit/wardql/issues",
+  "keywords": [
+    "ai",
+    "agents",
+    "llm",
+    "access-control",
+    "authorization",
+    "multi-tenant",
+    "ai-sdk"
+  ],
   "license": "Apache-2.0",
   "author": "Saembit LLC",
   "type": "module",
@@ -15,6 +26,7 @@
     ".": "./src/index.ts"
   },
   "publishConfig": {
+    "access": "public",
     "exports": {
       ".": {
         "types": "./dist/index.d.mts",

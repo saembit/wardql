@@ -1,7 +1,18 @@
 {
   "name": "@wardql/drizzle",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Drizzle ORM Postgres adapter for wardql: executes policy-scoped query plans with parameterized SQL",
+  "homepage": "https://github.com/saembit/wardql#readme",
+  "bugs": "https://github.com/saembit/wardql/issues",
+  "keywords": [
+    "ai",
+    "agents",
+    "llm",
+    "access-control",
+    "authorization",
+    "multi-tenant",
+    "drizzle"
+  ],
   "license": "Apache-2.0",
   "author": "Saembit LLC",
   "type": "module",
@@ -15,6 +26,7 @@
     ".": "./src/index.ts"
   },
   "publishConfig": {
+    "access": "public",
     "exports": {
       ".": {
         "types": "./dist/index.d.mts",
