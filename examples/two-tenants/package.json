@@ -8,6 +8,8 @@
   "type": "module",
   "scripts": {
     "start": "tsx src/main.ts",
+    "start:reel": "tsx src/main.ts --reel",
+    "record": "vhs demo.tape",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json"
   },

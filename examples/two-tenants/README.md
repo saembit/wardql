@@ -6,7 +6,7 @@
 
 </div>
 
-<!--TODO: record a GIF of the transcript-->
+<!--TODO: add demo.gif here once it is ready for the root README-->
 
 ## 📖 About
 
@@ -48,6 +48,24 @@ The same steps run as an end to end test:
 ```sh
 pnpm --filter wardql-example-two-tenants test
 ```
+
+## 🎬 Reel mode and recording
+
+So the full transcript is ten steps of long JSON lines, which is great to read and terrible in a GIF. Now there is a compact version, `start:reel`, that plays six of the steps (the normal question, the tenant injection, the always true `or`, the salary injection, the forged token, and bob asking the same question), each one squeezed into five lines that fit in 100 columns, with a short pause between them and a little color (green for answered inside the tenant, red for refused, dim for the audit line).
+
+```sh
+pnpm --filter wardql-example-two-tenants start:reel
+```
+
+The default `start` output is untouched. A few knobs, all optional: `WARDQL_REEL=1` does the same as `--reel`, `WARDQL_REEL_DELAY_MS` sets the pause between steps (3500 by default, `0` prints it all at once), and `NO_COLOR=1` turns the escape codes off.
+
+To record it you need [`vhs`](https://github.com/charmbracelet/vhs) with `ttyd` and `ffmpeg` on your path, then run it from the repo root or this folder:
+
+```sh
+pnpm --filter wardql-example-two-tenants record
+```
+
+That plays `demo.tape` and writes `examples/two-tenants/demo.gif`, about 33 seconds long. One gotcha is that pnpm may re-run an install before `start:reel` if the lockfile changed, so run `pnpm install` first or the recording will spend its time on that.
 
 ## 🧪 What it shows
 
