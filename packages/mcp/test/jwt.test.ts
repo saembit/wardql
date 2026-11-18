@@ -202,3 +202,24 @@ describe("principalFromJWT options", () => {
     expect(() => principalFromJWT(options)).toThrow(WardConfigError);
   });
 });
+
+describe("actor delegation chains", () => {
+  it.each([{ sub: "previous_bot" }, null, "previous_bot", {}, { sub: "previous_bot", act: { sub: "first_bot" } }])(
+    "refuses a nested act %j with the generic authentication error",
+    async (act) => {
+      const token = await signToken({ claims: { act: { sub: "support_bot", act } } });
+      expect(await verify(token)).toEqual([GENERIC_ERROR, null]);
+    },
+  );
+
+  it("refuses a delegation chain before custom claim mapping", async () => {
+    let hasMapped = false;
+    const mapped = principalFromJWT({ secret: SECRET, issuer: ISSUER, audience: AUDIENCE, mapClaims: () => {
+      hasMapped = true;
+      return {};
+    } });
+    const token = await signToken({ claims: { act: { sub: "support_bot", act: { sub: "previous_bot" } } } });
+    expect(await mapped(token)).toEqual([GENERIC_ERROR, null]);
+    expect(hasMapped).toBe(false);
+  });
+});

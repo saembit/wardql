@@ -88,6 +88,7 @@ function checkRule(catalog: Catalog, rule: Rule, index: number): WardError | nul
   const accessFields = rule.fields ? ("allow" in rule.fields ? rule.fields.allow : rule.fields.deny) : [];
   return (
     checkFieldNames(entity, rowFields, [...path, "rowFilter"]) ??
+    (rule.rowFilter ? checkConditionShape(rule.rowFilter, [...path, "rowFilter"], true) : null) ??
     checkFieldNames(entity, accessFields, [...path, "fields"]) ??
     checkGroupSize(rule, path)
   );

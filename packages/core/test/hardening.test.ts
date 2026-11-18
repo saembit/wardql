@@ -219,3 +219,18 @@ describe("shaping refuses nested values in scalar fields", () => {
     });
   });
 });
+
+describe("invalid datetime inputs fail closed", () => {
+  const dateCatalog = { entities: { events: { fields: { happenedAt: { type: "datetime" } } } } } as const;
+  const rule = { id: "events", entity: "events", actions: ["count"] } as const;
+
+  it.each(["2026-02-30", "2026-01-01T24:00", "2026-01-01T23:59:60Z"])("refuses query and policy datetime %s", (value) => {
+    const ward = createWard({ catalog: dateCatalog, policy: { rules: [{ ...rule, actions: [...rule.actions] }] } });
+    const [error] = ward.plan(principal, { op: "count", entity: "events", where: { field: "happenedAt", op: "eq", value } });
+    expect(error).toMatchObject({ code: "TYPE_MISMATCH", path: ["where", "value"] });
+    for (const literal of [value, { $principal: "claims.date" }]) {
+      const scoped = createWard({ catalog: dateCatalog, policy: { rules: [{ ...rule, actions: [...rule.actions], rowFilter: { field: "happenedAt", op: "eq", value: literal } }] } });
+      expect(scoped.plan({ sub: "u1", claims: { date: value } }, { op: "count", entity: "events" })[0]?.code).toBe("FORBIDDEN");
+    }
+  });
+});

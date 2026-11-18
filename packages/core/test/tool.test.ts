@@ -92,3 +92,34 @@ describe("spec schemas", () => {
     expect(committed).toEqual(schema);
   });
 });
+
+describe("fields per action", () => {
+  function actionWard(hasSameFields = false, hasFind = true) {
+    return createWard({
+      catalog: { entities: { people: { fields: { id: { type: "string" }, salary: { type: "number" }, tenantId: { type: "string", exposed: false } } } } },
+      policy: { rules: [
+        ...(hasFind ? [{ id: "find", entity: "people", actions: ["find" as const], fields: { allow: ["id"] } }] : []),
+        { id: "count", entity: "people", actions: ["count"], fields: { allow: hasSameFields ? ["id"] : ["salary", "tenantId"] }, minGroupSize: 5 },
+      ] },
+    });
+  }
+
+  it("labels different visible fields with their action", () => {
+    const description = actionWard().tool({ sub: "u1", claims: {} }).description;
+    expect(description).toContain("  find fields: id (string)\n  count fields: salary (number)");
+    expect(description).not.toContain("tenantId");
+  });
+
+  it("keeps the single fields line when actions see the same fields", () => {
+    const description = actionWard(true).tool({ sub: "u1", claims: {} }).description;
+    expect(description).toContain("  fields: id (string)");
+    expect(description).not.toContain("find fields:");
+    expect(description).not.toContain("count fields:");
+  });
+
+  it("keeps count only and entities descriptions unchanged", () => {
+    expect(actionWard(false, false).tool({ sub: "u1", claims: {} }).description).toContain("[count]\n  fields: salary (number)");
+    const principal = { sub: "u1", claims: {} };
+    expect(actionWard().tool(principal, { detail: "entities" }).description).toBe(actionWard(true).tool(principal, { detail: "entities" }).description);
+  });
+});

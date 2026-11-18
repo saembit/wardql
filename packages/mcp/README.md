@@ -70,6 +70,7 @@ const [error, principal] = await verifyJWT(token);
 - `algorithms` is an allow list. Without it, a secret accepts `HS256` only and a JWKS accepts the asymmetric algorithms only. `none` is never accepted, and neither is HMAC against a JWKS, so a public key can't be replayed as a shared secret.
 - `typ` is optional and unchecked by default. Set `typ: "at+jwt"` when your issuer mints RFC 9068 access tokens, then an ID token from the same issuer (same signing key, often the same audience) can't be replayed as an access token, since its `typ` header doesn't match. jose compares it case insensitively and ignores an `application/` prefix.
 - `sub` and `exp` are required. `act`, when present, must be an object with a `sub`, otherwise the token is refused rather than treated as the user acting directly.
+- An `act` object must not contain another `act`, delegation chains are refused with the same generic `UNAUTHENTICATED` error, even when the nested value is null or malformed. `Principal.act` represents one actor, so the helper never silently drops part of a chain.
 - Everything except `iss`, `sub`, `aud`, `exp`, `nbf`, `iat`, `jti`, and `act` lands in `Principal.claims`, or pass `mapClaims(payload)` to build the claims yourself.
 - Every failure is the same `UNAUTHENTICATED` error with the same message, so expired and forged tokens can't be told apart. Use `onError` if you want the real cause in your own logs.
 

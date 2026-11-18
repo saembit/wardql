@@ -41,6 +41,9 @@ function readActor(payload: JWTPayload): Result<string | undefined> {
   if (actor === null || typeof actor !== "object" || Array.isArray(actor)) {
     return fail(unauthenticatedError());
   }
+  if (Object.hasOwn(actor, "act")) {
+    return fail(unauthenticatedError());
+  }
 
   const actorSub: unknown = (actor as Record<string, unknown>)["sub"];
   if (typeof actorSub !== "string" || actorSub.length === 0) {

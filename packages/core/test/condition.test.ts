@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { evaluateCondition, parseDatetime, readPrincipalPath, type Principal } from "../src";
+import { evaluateCondition, isDatetime, parseDatetime, readPrincipalPath, type Principal } from "../src";
 import { compareAttribute } from "../src/policy/condition";
 
 const principal: Principal = {
@@ -123,5 +123,38 @@ describe("offset-less datetimes in conditions", () => {
     expect(parseDatetime("2026-01-01T03:00:00").toISOString()).toBe("2026-01-01T03:00:00.000Z");
     expect(parseDatetime("2026-01-01").toISOString()).toBe("2026-01-01T00:00:00.000Z");
     expect(parseDatetime("2026-01-01T03:00:00+01:00").toISOString()).toBe("2026-01-01T02:00:00.000Z");
+  });
+});
+
+describe("calendar-valid datetimes", () => {
+  it.each([
+    "2026-02-30", "2026-02-29", "1900-02-29", "2026-04-31T12:00:00Z",
+    "2026-01-01T24:00", "2026-01-01T24:00:00+01:00", "2026-01-01T23:60:00Z",
+    "2026-01-01T23:59:60Z", "2026-00-01", "2026-13-01", "2026-01-00",
+  ])("rejects %s and keeps invalid claims and literals unknown under not", (value) => {
+    expect(isDatetime(value)).toBe(false);
+    expect(Number.isNaN(parseDatetime(value).getTime())).toBe(true);
+    expect(compareAttribute(value, "lt", "2027-01-01")).toBeNull();
+    expect(compareAttribute("2027-01-01", "lt", value)).toBeNull();
+    const condition = { field: "claims.date", op: "gt", value: "2027-01-01" } as const;
+    const dated = { sub: "u1", claims: { date: value } };
+    expect(evaluateCondition(condition, dated)).toBe(false);
+    expect(evaluateCondition({ not: condition }, dated)).toBe(false);
+  });
+
+  it.each([
+    ["2000-02-29", "2000-02-29T00:00:00.000Z"],
+    ["0000-02-29", "0000-02-29T00:00:00.000Z"],
+    ["0099-01-01T00:00", "0099-01-01T00:00:00.000Z"],
+    ["2024-02-29T23:59:59.123456-02:30", "2024-03-01T02:29:59.123Z"],
+    ["2026-01-01T00:00:00+14:00", "2025-12-31T10:00:00.000Z"],
+  ])("preserves the instant of %s", (value, expected) => {
+    expect(isDatetime(value)).toBe(true);
+    expect(parseDatetime(value).toISOString()).toBe(expected);
+  });
+
+  it.each([42, true, "staff"])("contains accepts scalar array member %s", (value) => {
+    expect(compareAttribute([value], "contains", value)).toBe(true);
+    expect(compareAttribute([], "contains", value)).toBe(false);
   });
 });

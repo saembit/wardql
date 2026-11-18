@@ -122,6 +122,12 @@
           ]
         },
         "rowFilter": { "field": "tenantId", "op": "eq", "value": { "$principal": "claims.tenantId" } }
+      },
+      {
+        "id": "employees-dated-access",
+        "entity": "employees",
+        "actions": ["find"],
+        "when": {"and": [{"field": "claims.roles", "op": "contains", "value": "dated-access"}, {"not": {"field": "claims.validUntil", "op": "gt", "value": "2027-01-01"}}]}
       }
     ]
   },
@@ -929,6 +935,123 @@
         ]
       },
       "expect": { "error": { "code": "INVALID_POLICY", "path": ["rules", 0, "when", "and", 1, "value"] } }
+    },
+    {
+      "type": "plan",
+      "name": "query datetime 2026-02-30 is invalid",
+      "principal": "alice",
+      "query": {"op": "count", "entity": "orders", "where": {"field": "createdAt", "op": "eq", "value": "2026-02-30"}},
+      "expect": {"error": {"code": "TYPE_MISMATCH", "path": ["where", "value"]}}
+    },
+    {
+      "type": "plan",
+      "name": "query datetime 2026-02-29 is invalid",
+      "principal": "alice",
+      "query": {"op": "count", "entity": "orders", "where": {"field": "createdAt", "op": "eq", "value": "2026-02-29"}},
+      "expect": {"error": {"code": "TYPE_MISMATCH", "path": ["where", "value"]}}
+    },
+    {
+      "type": "plan",
+      "name": "query datetime 1900-02-29 is invalid",
+      "principal": "alice",
+      "query": {"op": "count", "entity": "orders", "where": {"field": "createdAt", "op": "eq", "value": "1900-02-29"}},
+      "expect": {"error": {"code": "TYPE_MISMATCH", "path": ["where", "value"]}}
+    },
+    {
+      "type": "plan",
+      "name": "query datetime 2026-04-31T12:00:00Z is invalid",
+      "principal": "alice",
+      "query": {"op": "count", "entity": "orders", "where": {"field": "createdAt", "op": "eq", "value": "2026-04-31T12:00:00Z"}},
+      "expect": {"error": {"code": "TYPE_MISMATCH", "path": ["where", "value"]}}
+    },
+    {
+      "type": "plan",
+      "name": "query datetime 2026-01-01T24:00 is invalid",
+      "principal": "alice",
+      "query": {"op": "count", "entity": "orders", "where": {"field": "createdAt", "op": "eq", "value": "2026-01-01T24:00"}},
+      "expect": {"error": {"code": "TYPE_MISMATCH", "path": ["where", "value"]}}
+    },
+    {
+      "type": "plan",
+      "name": "query datetime 2026-01-01T23:59:60Z is invalid",
+      "principal": "alice",
+      "query": {"op": "count", "entity": "orders", "where": {"field": "createdAt", "op": "eq", "value": "2026-01-01T23:59:60Z"}},
+      "expect": {"error": {"code": "TYPE_MISMATCH", "path": ["where", "value"]}}
+    },
+    {
+      "type": "plan",
+      "name": "invalid datetime claim 2026-02-30 stays unknown under not",
+      "principal": {"sub": "u_dated", "claims": {"roles": ["dated-access"], "validUntil": "2026-02-30"}},
+      "query": {"op": "find", "entity": "employees", "fields": ["id"]},
+      "expect": {"error": {"code": "FORBIDDEN", "path": []}}
+    },
+    {
+      "type": "plan",
+      "name": "invalid datetime claim 2026-01-01T24:00 stays unknown under not",
+      "principal": {"sub": "u_dated", "claims": {"roles": ["dated-access"], "validUntil": "2026-01-01T24:00"}},
+      "query": {"op": "find", "entity": "employees", "fields": ["id"]},
+      "expect": {"error": {"code": "FORBIDDEN", "path": []}}
+    },
+    {
+      "type": "plan",
+      "name": "invalid datetime claim 2026-01-01T23:59:60Z stays unknown under not",
+      "principal": {"sub": "u_dated", "claims": {"roles": ["dated-access"], "validUntil": "2026-01-01T23:59:60Z"}},
+      "query": {"op": "find", "entity": "employees", "fields": ["id"]},
+      "expect": {"error": {"code": "FORBIDDEN", "path": []}}
+    },
+    {
+      "type": "policy",
+      "name": "rowFilter isNull without a boolean is refused at parse time",
+      "policy": {"rules": [{"id": "orders", "entity": "orders", "actions": ["find"], "rowFilter": {"not": {"or": [{"field": "id", "op": "isNull"}]}}}]},
+      "expect": {"error": {"code": "INVALID_POLICY", "path": ["rules", 0, "rowFilter", "not", "or", 0, "value"]}}
+    },
+    {
+      "type": "policy",
+      "name": "rowFilter isNull with a string is refused at parse time",
+      "policy": {"rules": [{"id": "orders", "entity": "orders", "actions": ["find"], "rowFilter": {"not": {"or": [{"field": "id", "op": "isNull", "value": "true"}]}}}]},
+      "expect": {"error": {"code": "INVALID_POLICY", "path": ["rules", 0, "rowFilter", "not", "or", 0, "value"]}}
+    },
+    {
+      "type": "policy",
+      "name": "rowFilter in with an empty list is refused at parse time",
+      "policy": {"rules": [{"id": "orders", "entity": "orders", "actions": ["find"], "rowFilter": {"not": {"or": [{"field": "id", "op": "in", "value": []}]}}}]},
+      "expect": {"error": {"code": "INVALID_POLICY", "path": ["rules", 0, "rowFilter", "not", "or", 0, "value"]}}
+    },
+    {
+      "type": "policy",
+      "name": "rowFilter nin with a scalar is refused at parse time",
+      "policy": {"rules": [{"id": "orders", "entity": "orders", "actions": ["find"], "rowFilter": {"not": {"or": [{"field": "id", "op": "nin", "value": "o1"}]}}}]},
+      "expect": {"error": {"code": "INVALID_POLICY", "path": ["rules", 0, "rowFilter", "not", "or", 0, "value"]}}
+    },
+    {
+      "type": "policy",
+      "name": "rowFilter eq with a list is refused at parse time",
+      "policy": {"rules": [{"id": "orders", "entity": "orders", "actions": ["find"], "rowFilter": {"not": {"or": [{"field": "id", "op": "eq", "value": ["o1"]}]}}}]},
+      "expect": {"error": {"code": "INVALID_POLICY", "path": ["rules", 0, "rowFilter", "not", "or", 0, "value"]}}
+    },
+    {
+      "type": "policy",
+      "name": "rowFilter gt without a value is refused at parse time",
+      "policy": {"rules": [{"id": "orders", "entity": "orders", "actions": ["find"], "rowFilter": {"not": {"or": [{"field": "total", "op": "gt"}]}}}]},
+      "expect": {"error": {"code": "INVALID_POLICY", "path": ["rules", 0, "rowFilter", "not", "or", 0, "value"]}}
+    },
+    {
+      "type": "policy",
+      "name": "unknown rowFilter field is refused at parse time",
+      "policy": {"rules": [{"id": "orders", "entity": "orders", "actions": ["find"], "rowFilter": {"not": {"field": "missing", "op": "eq", "value": 1}}}]},
+      "expect": {"error": {"code": "INVALID_POLICY", "path": ["rules", 0, "rowFilter"]}}
+    },
+    {
+      "type": "policy",
+      "name": "when startsWith 42 is refused at parse time",
+      "policy": {"rules": [{"id": "orders", "entity": "orders", "actions": ["find"], "when": {"not": {"field": "sub", "op": "startsWith", "value": 42}}}]},
+      "expect": {"error": {"code": "INVALID_POLICY", "path": ["rules", 0, "when", "not", "value"]}}
+    },
+    {
+      "type": "policy",
+      "name": "when startsWith true is refused at parse time",
+      "policy": {"rules": [{"id": "orders", "entity": "orders", "actions": ["find"], "when": {"not": {"field": "sub", "op": "startsWith", "value": true}}}]},
+      "expect": {"error": {"code": "INVALID_POLICY", "path": ["rules", 0, "when", "not", "value"]}}
     }
   ]
 }

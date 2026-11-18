@@ -1,7 +1,7 @@
 import { getOwn } from "../schema/common";
 import { wardError, type ErrorPath, type WardError } from "../errors";
 import type { EntityDefinition, Limits } from "../schema/catalog";
-import { isComparison, measureFilter, type Filter } from "../schema/filter";
+import { isComparison, measureFilter, type Filter, type FilterNode } from "../schema/filter";
 import { resolveField, type FieldScope } from "./fields";
 import { checkComparison } from "./values";
 
@@ -27,9 +27,9 @@ export function checkFilterComplexity(filter: Filter, limits: Limits, path: Erro
  * Lists the children of an and/or/not node with the JSON path of each
  * @params node - a non comparison filter node
  * @params path - JSON path of the node
- * @returns {[Filter, ErrorPath][]} - each child with its path
+ * @returns {[FilterNode<V>, ErrorPath][]} - each child with its path
  */
-export function childEntries(node: Exclude<Filter, { field: string }>, path: ErrorPath): [Filter, ErrorPath][] {
+export function childEntries<V>(node: Exclude<FilterNode<V>, { field: string }>, path: ErrorPath): [FilterNode<V>, ErrorPath][] {
   if ("not" in node) {
     return [[node.not, [...path, "not"]]];
   }

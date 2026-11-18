@@ -67,6 +67,8 @@ Values are strings, finite numbers, booleans, or arrays of those. `null` is neve
 
 Type rules: `integer` takes integral numbers, `number` any finite number, `datetime` an ISO 8601 string (`YYYY-MM-DD` with optional time and offset), `enum` one of its declared values.
 
+So a datetime must name a real calendar date and time, its year, month, day, hour, minute, and second must round trip without rolling over. Hours run from 0 to 23, minutes and seconds from 0 to 59, and leap seconds are not supported. `2026-02-30` and `2026-01-01T24:00` are invalid, while `2024-02-29` is valid. Check those fields before applying an offset, since a valid offset can move the instant into another day. An invalid query datetime is `TYPE_MISMATCH`, and the same calendar checks apply to policy literals and principal values.
+
 ## 4. Catalog
 
 The catalog declares what exists. Fields have `type`, optional `values` (enum only), `description`, and three flags that default to `true`:
@@ -108,8 +110,9 @@ A rule matches when its `entity` equals the query entity (or is `*`), its `actio
 ```
 
 - `when` uses the filter grammar, but `field` is a principal path: `sub`, `act`, or `claims.<key>[.<key>...]`. Paths walk own keys only, so `claims.constructor` is missing unless the token really carries a `constructor` claim. See 5.1 for how a condition is evaluated.
-- Every comparison in `when` is shape checked when the policy is parsed: `isNull` takes `true` or `false`, `in` and `nin` a non empty array of scalars, every other operator a single scalar. Anything else is `INVALID_POLICY` with a path to the comparison's `value`, for example `["rules", 0, "when", "and", 1, "value"]`. A malformed comparison would otherwise evaluate to a definite false, so a deny rule built on it would quietly never fire.
+- Every comparison in `when` is shape checked when the policy is parsed: `isNull` takes `true` or `false`, `in` and `nin` a non empty array of scalars, `startsWith` a string, every other operator a single scalar. `contains` accepts a string, number, or boolean as the member to look for in an array claim. Anything else is `INVALID_POLICY` with a path to the comparison's `value`, for example `["rules", 0, "when", "and", 1, "value"]`. A malformed comparison could leave a deny rule that never fires.
 - `rowFilter` uses the filter grammar over entity fields (hidden ones included). Values may be `{ "$principal": "<path>" }`, substituted at plan time. A resolved array is copied into the plan, never shared with the principal or the policy, and literal arrays in the policy are copied the same way.
+- Row filter literals are shape checked at parse time too: `isNull` needs a boolean, `in` and `nin` a non empty scalar list, `startsWith` a string, and other operators a scalar. Mistakes are `INVALID_POLICY` with a path to the bad value under `["rules", <index>, "rowFilter", ...]`. A field absent from the rule's entity is also `INVALID_POLICY`. Principal references may stand in for a scalar or list, their resolved shape and field type are checked at plan time and a mismatch is `FORBIDDEN`. Field type checks on literals still run at plan time, so an invalid datetime literal in a row filter is `FORBIDDEN` too.
 - **Fail closed.** If a `$principal` path is missing, is `null`, is an object, is an empty array, is an empty string, is an array containing an empty string, or gives a value that does not type check against the field, the query is `FORBIDDEN`. So a missing claim can never widen access, and neither can a blank one, since `""` would turn `contains` or `startsWith` into match everything.
 - `fields` is either `{ "allow": [...] }` or `{ "deny": [...] }` over exposed fields. A denied field cannot be selected, filtered, or sorted (`FIELD_FORBIDDEN`), which blocks inference through filters. A field is denied when a deny list names it or an allow list leaves it out, and that goes for a relation's `from` key too: a denied key closes every relation built on it (see 4). Hidden fields can be named in either list, so a rule with an allow list must name a hidden relation key to keep that relation usable.
 - `maxLimit` caps `limit`. `minGroupSize` suppresses `count` results (see 7). It is `INVALID_POLICY` (path `["rules", <index>, "minGroupSize"]`) on a rule whose `actions` include `find`, since `find` returns the rows themselves and the threshold would protect nothing. Give counts a rule of their own.
@@ -127,6 +130,7 @@ So `when` uses three valued (Kleene) logic: a comparison is true, false, or **un
 - `not` of unknown is unknown. `and` is false if any child is false, otherwise unknown if any child is unknown, otherwise true. `or` is true if any child is true, otherwise unknown if any child is unknown, otherwise false.
 - **Only a definite true matches.** Unknown never matches, even under `not`. So `{ "not": { "field": "claims.contractor", "op": "eq", "value": true } }` does not match a principal with no `contractor` claim; to match those, say so with `isNull`.
 - A present attribute with the wrong shape is unknown too, exactly like a missing one: `eq` against an array claim, `contains` on a string claim, `"true"` compared to `true`, an ordered operator on anything that is not a finite number or ISO datetime, or `in` against a list with no item of the claim's type. So a host that sends `contractor: "yes"` instead of `true` can never satisfy `not(contractor eq true)`.
+- Now an impossible calendar date or time on either side of an ordered comparison is unknown too, even when a date parser would roll it forward. Neither an invalid datetime claim nor an invalid datetime literal can become a match through `not`. String equality and string operators still treat strings as strings, since principal attributes have no declared field type.
 
 Operators on principal attributes:
 
@@ -170,6 +174,8 @@ So the tool definition handed to the LLM (name, description, and query JSON Sche
 - Called on a catalog alone with no policy and principal (`describeTool(catalog)` in TypeScript), it describes every exposed field, relation, and action. That is a developer view of the whole catalog, for docs and debugging, and must not be handed to an LLM acting for a user.
 - Hidden (`exposed: false`) fields never appear in either view. A relation over a hidden key is still listed when the rules above allow it, which is the catalog author's choice (see 4).
 
+Now `find` and `count` can match different rules, so their visible fields can differ too. A full description lists fields separately for each action when that happens, which tells the model which fields it may use in each query. When the fields are the same, or only one action is available, keep a single field list. Entity-only descriptions stay the same.
+
 ## 7. Shaping results
 
 Adapters return `{ "rows": [...] }` for `find` or `{ "count": n }` for `count`. `shape` re-enforces the plan:
@@ -209,6 +215,8 @@ Some codes never come out of `plan` or `shape`, they belong to the code around t
 | `EXECUTION_FAILED` | adapter | the data source failed. Messages must not echo SQL text or parameter values |
 
 Host tool boundaries expose exactly `{ code, message, path }`, with no extra error properties. `EXECUTION_FAILED`, `ADAPTER_MISCONFIGURED`, and `INVALID_RESULT` keep their code but use a generic message and an empty path. Every `UNAUTHENTICATED` becomes `{ code: "UNAUTHENTICATED", message: "Authentication failed", path: [] }`. Other errors preserve their code, message, and path.
+
+So a JWT helper that maps an actor's subject to the principal's `act` must refuse an actor object that itself contains `act`. A delegation chain cannot fit in that single actor field, silently dropping earlier actors would lose identity information. Any nested `act`, even a null or malformed one, gets the same generic `UNAUTHENTICATED` response.
 
 The host pipeline plans for a verified principal, executes the plan, and shapes the result. It never throws: executor exceptions and unexpected failures become generic `EXECUTION_FAILED` errors. Original exceptions and returned withheld errors go to `onError(error, stage)` for host logging only, and a throwing hook cannot break the call. Audit hooks are awaited, their failures go to `onAuditError`, and neither hook can break a call. Before a plan exists, audit entity names must be own properties of the catalog and operations must be `find` or `count`, otherwise each value is null.
 

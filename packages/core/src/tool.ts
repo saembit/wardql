@@ -28,7 +28,7 @@ interface VisibleEntity {
   readonly name: string;
   readonly entity: EntityDefinition;
   readonly actions: readonly Action[];
-  readonly fields: readonly string[];
+  readonly fieldsByAction: readonly { readonly action: Action; readonly fields: readonly string[] }[];
   readonly relations: readonly string[];
 }
 
@@ -67,7 +67,8 @@ function listVisibleEntities(catalog: Catalog, options: DescribeToolOptions): Vi
     const { policy, principal } = options;
     if (!policy || !principal) {
       const fields = Object.keys(entity.fields).filter((field) => getOwn(entity.fields, field)?.exposed);
-      return [{ name, entity, actions: [...ACTIONS], fields, relations: listRelations(entity, options) }];
+      const fieldsByAction = ACTIONS.map((action) => ({ action, fields }));
+      return [{ name, entity, actions: [...ACTIONS], fieldsByAction, relations: listRelations(entity, options) }];
     }
 
     const allowed = ACTIONS.flatMap((action) => {
@@ -79,11 +80,21 @@ function listVisibleEntities(catalog: Catalog, options: DescribeToolOptions): Vi
       return [];
     }
 
-    // TODO: Fields can differ per action when find and count match different rules
-    const fields = [...visibleFields(entity, first.rule)];
+    const fieldsByAction = allowed.map(({ action, rule }) => ({ action, fields: [...visibleFields(entity, rule)] }));
     const actions = allowed.map((entry) => entry.action);
     const findRule = allowed.find((entry) => entry.action === "find")?.rule;
-    return [{ name, entity, actions, fields, relations: listRelations(entity, options, findRule) }];
+    return [{ name, entity, actions, fieldsByAction, relations: listRelations(entity, options, findRule) }];
+  });
+}
+
+function describeActionFields(visible: VisibleEntity): string[] {
+  const firstFields = visible.fieldsByAction[0]?.fields ?? [];
+  const hasSameFields = visible.fieldsByAction.every(({ fields }) =>
+    fields.length === firstFields.length && fields.every((field, index) => field === firstFields[index]));
+  const entries = hasSameFields ? [{ action: null, fields: firstFields }] : visible.fieldsByAction;
+  return entries.map(({ action, fields }) => {
+    const descriptions = fields.map((name) => describeField(name, getOwn(visible.entity.fields, name) as FieldDefinition));
+    return `  ${action ? `${action} ` : ""}fields: ${descriptions.join(", ")}`;
   });
 }
 
@@ -93,11 +104,10 @@ function describeEntity(visible: VisibleEntity, detail: ToolDetail): string {
     return header;
   }
 
-  const fields = visible.fields.map((name) => describeField(name, getOwn(visible.entity.fields, name) as FieldDefinition));
   const relations = visible.relations.map(
     (name) => `${name} -> ${getOwn(visible.entity.relations, name)?.entity} (select as ${name}.<field>)`,
   );
-  const lines = [header, `  fields: ${fields.join(", ")}`];
+  const lines = [header, ...describeActionFields(visible)];
   return relations.length > 0 ? [...lines, `  relations: ${relations.join(", ")}`].join("\n") : lines.join("\n");
 }
 

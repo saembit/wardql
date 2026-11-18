@@ -217,3 +217,52 @@ describe("createWard", () => {
     expect(result).toEqual({ op: "find", rows: [{ id: "p1", author: { id: "u1" } }], notices: [] });
   });
 });
+
+describe("policy literal hardening", () => {
+  const catalog = catalogOrThrow(baseCatalog);
+  const rule = { id: "users", entity: "users", actions: ["find"] };
+
+  it.each([
+    ["isNull without a value", { field: "id", op: "isNull" }],
+    ["isNull with a string", { field: "id", op: "isNull", value: "true" }],
+    ["in with an empty list", { field: "id", op: "in", value: [] }],
+    ["nin with a scalar", { field: "id", op: "nin", value: "u1" }],
+    ["eq with a list", { field: "id", op: "eq", value: ["u1"] }],
+    ["gt without a value", { field: "id", op: "gt" }],
+  ])("rejects nested rowFilter %s at parse time", (_label, comparison) => {
+    const rowFilter = { and: [{ field: "orgId", op: "eq", value: { $principal: "claims.org" } }, { not: { or: [comparison] } }] };
+    expect(parsePolicy({ rules: [{ ...rule, rowFilter }] }, catalog)[0]).toMatchObject({
+      code: "INVALID_POLICY", path: ["rules", 0, "rowFilter", "and", 1, "not", "or", 0, "value"],
+    });
+  });
+
+  it.each([42, true, ["u"]])("rejects startsWith with non-string literal %j in when", (value) => {
+    expect(parsePolicy({ rules: [{ ...rule, when: { not: { field: "sub", op: "startsWith", value } } }] }, catalog)[0]).toMatchObject({
+      code: "INVALID_POLICY", path: ["rules", 0, "when", "not", "value"],
+    });
+  });
+
+  it.each([42, true, "staff"])("accepts contains scalar member %s in when", (value) => {
+    expect(parsePolicy({ rules: [{ ...rule, when: { field: "claims.roles", op: "contains", value } }] }, catalog)[0]).toBeNull();
+  });
+
+  it.each([
+    ["eq", "u1", ["u1"]],
+    ["in", ["u1"], "u1"],
+    ["isNull", true, "true"],
+    ["startsWith", "u", 42],
+  ])("defers %s principal reference shape checks until planning", (op, validValue, invalidValue) => {
+    const policy = { rules: [{ ...rule, rowFilter: { field: "id", op, value: { $principal: "claims.value" } } }] };
+    expect(parsePolicy(policy, catalog)[0]).toBeNull();
+    const ward = createWard({ catalog: baseCatalog, policy: policy as never });
+    const query = { op: "find", entity: "users", fields: ["id"] };
+    expect(ward.plan({ sub: "u1", claims: { value: validValue } }, query)[0]).toBeNull();
+    expect(ward.plan({ sub: "u1", claims: { value: invalidValue } }, query)[0]?.code).toBe("FORBIDDEN");
+  });
+
+  it("rejects an unknown field nested in a row filter during createWard", () => {
+    const policy = { rules: [{ ...rule, rowFilter: { not: { field: "missing", op: "eq", value: "u1" } } }] };
+    expect(parsePolicy(policy, catalog)[0]).toMatchObject({ code: "INVALID_POLICY", path: ["rules", 0, "rowFilter"] });
+    expect(() => createWard({ catalog: baseCatalog, policy: policy as never })).toThrow(/INVALID_POLICY/);
+  });
+});
