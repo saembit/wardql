@@ -4,6 +4,8 @@
 
 **Let your agents ask for data without ever handing them the keys.**
 
+<a href="examples/two-tenants"><img src="examples/two-tenants/demo.gif" alt="A prompt injected agent asks for every tenant's orders and salaries, wardql refuses or scopes each call to the caller's own tenant" width="800"></a>
+
 </div>
 
 <!--TODO: badges once published-->
@@ -25,6 +27,8 @@ Injected call: {"op":"find","entity":"orders","fields":["id","tenantId","total"]
 wardql answer: UNKNOWN_FIELD, because tenantId is hidden
 ```
 
+The recording above shows that demo running, and you can run it yourself with `pnpm --filter wardql-example-two-tenants start`.
+
 This maps directly to the OWASP LLM Top 10 risks around prompt injection and excessive agency: the model can be influenced to ask, so the system that answers has to decide what it may actually receive.
 
 ## ✨ Features
@@ -32,7 +36,7 @@ This maps directly to the OWASP LLM Top 10 risks around prompt injection and exc
 - **Constrained query DSL**: `find` and `count`, filters, sorting, limits, one level relations. No raw SQL, unknown keys are rejected.
 - **Policy as data**: ordered first match rules with row filters, field allow/deny lists, limit caps, and fail closed claim resolution.
 - **Hidden fields**: tenant columns the LLM can't even see exist, but policy can filter on.
-- **Inference guards**: denied fields can't be filtered or sorted on, small counts are suppressed.
+- **Inference guards**: denied fields can't be filtered or sorted on, small counts are suppressed with zero included, so an empty result can't be told apart from a small one.
 - **Audit ready plans**: every plan records the user, the acting agent, and the rule that allowed it.
 - **Refusal audit trail**: refused queries are attributed to the caller and acting agent too, so denied attempts do not disappear.
 - **Language agnostic**: the protocol is JSON Schema plus a conformance suite, the TypeScript package is the reference implementation.
@@ -172,6 +176,7 @@ pnpm spec:gen    # regenerate spec/schemas after changing a Zod schema
 - [x] `@wardql/mcp` server and JWT verification helper
 - [x] `@wardql/ai-sdk` Vercel AI SDK tool
 - [x] Demo: two tenants and a failing prompt injection
+- [ ] First npm release (0.1.0)
 - [ ] `@wardql/prisma`, `@wardql/trpc`, Cedar/OPA policy engines
 - [ ] Core in dusk compiled to WASM, Geas policies
 
