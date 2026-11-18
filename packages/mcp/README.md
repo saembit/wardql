@@ -20,7 +20,7 @@ It also ships **principalFromJWT**, a small [`jose`](https://github.com/panva/jo
 - **createSessionServer**: one server per authenticated session, with a description tailored to that user.
 - **principalFromJWT**: signature, `exp`, `nbf`, `iss`, and `aud` checks, RFC 8693 `act.sub` mapped to `Principal.act`.
 - **Errors the model can use**: wardql errors come back as `{code, message, path}` so the model fixes its query in one retry.
-- **Nothing leaks**: host and adapter failures are generic for the model, the detail only goes to your audit hook.
+- **Nothing leaks**: host and adapter failures are generic for the model, the detail only goes to your host hooks.
 - **Audit events**: who asked, which agent acted, which rule allowed it, how long it took. No rows, no query values, no tokens.
 
 ## ⚙️ Installation
@@ -83,7 +83,7 @@ Bad options throw a `WardConfigError` when you call `principalFromJWT`, since th
 | `UNAUTHENTICATED` | `isError`, generic message | `outcome: "UNAUTHENTICATED"`, `caller: null`, `audit: null` |
 | `EXECUTION_FAILED`, `ADAPTER_MISCONFIGURED`, `INVALID_RESULT` | `isError`, the code and a generic message | `outcome: <code>`, plus the real error in `error` |
 
-The handler never throws. An exception inside `resolvePrincipal` or `execute` becomes a generic error for the model and is handed to `onError(error, stage)`. `onAudit` is awaited before the result goes back, and if it throws, the error goes to `onAuditError` and the call still answers.
+The handler never throws. An exception inside `resolvePrincipal` or `execute` becomes a generic error for the model and is handed to `onError(error, stage)`. Returned `EXECUTION_FAILED`, `ADAPTER_MISCONFIGURED`, and `INVALID_RESULT` errors now reach `onError` too, with `execute` for executor failures and `internal` for planning or shaping failures. The existing stages remain `resolvePrincipal`, `execute`, and `internal`, and a throwing `onError` cannot break the call. Core owns the shared pipeline, error redaction, and audit helpers, while the audit types remain available from `@wardql/mcp`. `onAudit` is awaited before the result goes back, and if it throws, the error goes to `onAuditError` and the call still answers.
 
 ## 🧩 The tool schema tradeoff
 
@@ -91,11 +91,13 @@ So the MCP SDK registers tools before any request arrives, which means before an
 
 **What the listing says.** `registerWardTool` advertises `describeTool(ward.catalog, { detail: "entities" })` from core: a flat object schema where `entity` is an enum of every entity, and a description that names the entities and says access is enforced per user. It does not list fields. The spec (6.1) says the catalog wide description with every field in it is a developer view that must not be handed to an LLM acting for a user, since a field name like `salary` can itself be sensitive. Entity names are treated as schema, not secrets. The cost is that the model learns the field names by asking, and may need a retry after an `UNKNOWN_FIELD` or `FIELD_FORBIDDEN`.
 
-If you create one server per authenticated session, you can do better. `createSessionServer(principal, options)` builds a server whose description and `entity` enum come from `ward.tool(principal)`, so the model sees exactly the entities, actions, fields, and relations that user can reach:
+If you create one server per authenticated session, you can do better. `createSessionServer(principal, options)` builds a server whose description and `entity` enum come from `ward.tool(principal, { name })`, so the model sees exactly the entities, actions, fields, and relations that user can reach:
 
 ```ts
 const [error, server] = createSessionServer(principal, { ward, execute: executor.execute, onAudit });
 ```
+
+The core helper accepts `ward.tool(principal, { name?, detail? })`, with `detail: "full"` by default and `"entities"` to omit fields and relations. A custom name is now an option, for example `ward.tool(principal, { name: "store_query" })`.
 
 **How the schema gets there.** `registerTool` only takes Zod schemas, there is no way to hand it a raw JSON Schema, and for anything that is not a Zod object it lists an empty schema. Core already emits a flat object schema for tools (`makeToolInputSchema`, `op` is an enum and `fields` is described as required for `find`), since MCP wants `type: "object"` at the root and several model APIs refuse a root `oneOf`. So this package registers a permissive Zod object that carries that JSON Schema as metadata, so `tools/list` shows the real thing.
 

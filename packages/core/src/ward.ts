@@ -7,11 +7,16 @@ import type { Plan } from "./schema/plan";
 import { parsePolicy, type Policy, type PolicyInput } from "./schema/policy";
 import type { Principal } from "./schema/principal";
 import { shapeResult } from "./shape";
-import { describeTool, type ToolDefinition } from "./tool";
+import { describeTool, type ToolDefinition, type ToolDetail } from "./tool";
 
 export interface WardConfig {
   readonly catalog: CatalogInput;
   readonly policy: PolicyInput;
+}
+
+export interface WardToolOptions {
+  readonly name?: string;
+  readonly detail?: ToolDetail;
 }
 
 export interface Ward {
@@ -19,7 +24,13 @@ export interface Ward {
   readonly policy: Policy;
   plan(principal: Principal, query: unknown): Result<Plan>;
   shape(plan: Plan, raw: unknown): Result<QueryResult>;
-  tool(principal: Principal, name?: string): ToolDefinition;
+  /**
+   * Describes only the entities and fields this principal can reach
+   * @params principal - the verified principal
+   * @params options - optional name and detail level, full by default
+   * @returns {ToolDefinition} - the scoped tool definition
+   */
+  tool(principal: Principal, options?: WardToolOptions): ToolDefinition;
 }
 
 export class WardConfigError extends Error {
@@ -55,6 +66,11 @@ export function createWard(config: WardConfig): Ward {
     policy,
     plan: (principal, query) => planQuery({ catalog, policy, principal, query }),
     shape: (plan, raw) => shapeResult(plan, raw),
-    tool: (principal, name) => describeTool(catalog, { policy, principal, ...(name ? { name } : {}) }),
+    tool: (principal, { name, detail } = {}) => describeTool(catalog, {
+      policy,
+      principal,
+      ...(name ? { name } : {}),
+      ...(detail ? { detail } : {}),
+    }),
   };
 }

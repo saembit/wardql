@@ -13,7 +13,26 @@ function expectNoLeak(output: unknown): void {
 }
 
 describe("adapter and host failures", () => {
-  it.each(["EXECUTION_FAILED", "ADAPTER_MISCONFIGURED"] as const)("withholds the detail of a returned %s", async (code) => {
+  it("normalizes returned authentication detail before the model sees it", async () => {
+    const detail = wardError("UNAUTHENTICATED", SECRET_DETAIL, ["columns.orders"]);
+    const harness = createHarness({ execute: async () => fail(detail) });
+    const output = await harness.call(FIND_ORDERS);
+    expect(output).toEqual({ error: { code: "UNAUTHENTICATED", message: "Authentication failed", path: [] } });
+    expectNoLeak(output);
+    expect(await harness.tool.toModelOutput?.({ toolCallId: "call_1", input: FIND_ORDERS, output })).toEqual({
+      type: "error-json",
+      value: output,
+    });
+  });
+
+  it("strips extra properties from query errors", async () => {
+    const detail = { ...wardError("TYPE_MISMATCH", "Expected a number", ["where", "value"]), secret: SECRET_DETAIL };
+    const output = await createHarness({ execute: async () => fail(detail) }).call(FIND_ORDERS);
+    expect(output).toEqual({ error: { code: detail.code, message: detail.message, path: detail.path } });
+    expectNoLeak(output);
+  });
+
+  it.each(["EXECUTION_FAILED", "ADAPTER_MISCONFIGURED", "INVALID_RESULT"] as const)("withholds the detail of a returned %s", async (code) => {
     const real = wardError(code, SECRET_DETAIL, ["columns.orders"]);
     const harness = createHarness({ execute: async () => fail(real) });
     const output = await harness.call(FIND_ORDERS);

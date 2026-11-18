@@ -47,6 +47,11 @@ export { shapeResult, toJSONValue } from "./shape";
 export { DEFAULT_TOOL_NAME, describeTool } from "./tool";
 export type { DescribeToolOptions, ToolDefinition, ToolDetail } from "./tool";
 export { WardConfigError, createWard } from "./ward";
-export type { Ward, WardConfig } from "./ward";
+export type { Ward, WardConfig, WardToolOptions } from "./ward";
 export { buildSpecSchemas } from "./spec-schemas";
 export type { SpecSchemaName } from "./spec-schemas";
+
+export { emitAudit, isWithheldCode, readAuditTarget, toAuditCaller, toModelError, unauthenticatedError } from "./host";
+export type { AuditCaller, AuditHooks, AuditOutcome, BaseAuditEvent } from "./host";
+export { reportError, runPipeline } from "./pipeline";
+export type { ErrorHooks, PipelineFailureStage, PipelineOptions, PipelineState } from "./pipeline";

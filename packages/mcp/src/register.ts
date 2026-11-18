@@ -54,7 +54,7 @@ export function createSessionServer(principal: PrincipalInput, options: SessionS
   }
 
   const server = new McpServer(options.serverInfo ?? DEFAULT_SERVER_INFO);
-  const definition = options.ward.tool(checked, options.name);
+  const definition = options.ward.tool(checked, { ...(options.name ? { name: options.name } : {}) });
   registerDefinition(server, definition, { ...options, resolvePrincipal: async () => ok(checked) });
   return ok(server);
 }

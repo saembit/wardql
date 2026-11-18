@@ -15,12 +15,16 @@ describe("describeTool", () => {
   });
 
   it("tailors entities, actions, and fields to the principal", () => {
-    const tool = ward.tool(suite.principals.carol, "orders_lookup");
+    const tool = ward.tool(suite.principals.carol, { name: "orders_lookup" });
     expect(tool.name).toBe("orders_lookup");
     expect(tool.description).toContain("- orders: Customer orders [find]");
     expect(tool.description).not.toContain("employees");
     expect(tool.description).not.toContain("customerId");
     expect(JSON.stringify(tool.inputSchema)).toContain('"enum":["orders"]');
+  });
+
+  it("keeps the default name when the name option is empty", () => {
+    expect(ward.tool(suite.principals.carol, { name: "" }).name).toBe("wardql_query");
   });
 
   it("emits a flat object schema tool APIs accept", () => {
@@ -37,6 +41,16 @@ describe("describeTool", () => {
     expect(tool.description).not.toContain("salary");
     expect(tool.description).not.toContain("relations:");
     expect(tool.description).toContain("{code, message, path}");
+  });
+
+  it("accepts name and detail options while keeping the principal's scope", () => {
+    const tool = ward.tool(suite.principals.carol, { name: "orders_lookup", detail: "entities" });
+    expect(tool.name).toBe("orders_lookup");
+    expect(tool.description).toContain("- orders: Customer orders [find]");
+    expect(tool.description).not.toContain("fields:");
+    expect(tool.description).not.toContain("relations:");
+    expect(tool.description).not.toContain("employees");
+    expect(JSON.stringify(tool.inputSchema)).toContain('"enum":["orders"]');
   });
 
   it("says so when nothing is reachable", () => {

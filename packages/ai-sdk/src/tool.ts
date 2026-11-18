@@ -1,8 +1,8 @@
 import { jsonSchema, tool, type JSONSchema7, type Tool } from "ai";
 import {
   WardConfigError,
-  describeTool,
   parsePrincipal,
+  type PipelineFailureStage as FailureStage,
   type Plan,
   type PrincipalInput,
   type Result,
@@ -13,7 +13,6 @@ import {
 import type { AuditHooks } from "./audit";
 import { createWardExecute } from "./execute";
 import { toModelOutput, type WardToolOutput } from "./output";
-import type { FailureStage } from "./pipeline";
 
 export interface WardToolOptions extends AuditHooks {
   readonly ward: Ward;
@@ -44,9 +43,7 @@ function buildTool(options: WardToolsOptions): { readonly definition: ToolDefini
   }
 
   const { ward, detail, name } = options;
-  const definition = describeTool(ward.catalog, {
-    policy: ward.policy,
-    principal,
+  const definition = ward.tool(principal, {
     ...(detail ? { detail } : {}),
     ...(name ? { name } : {}),
   });

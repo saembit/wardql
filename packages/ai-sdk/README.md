@@ -12,7 +12,7 @@
 
 So this package is the [Vercel AI SDK](https://ai-sdk.dev) side of wardql. If you already call `generateText` or `streamText` from [`ai`](https://www.npmjs.com/package/ai), you don't need an MCP server in between, **wardTool** gives you a regular AI SDK tool and every call to it goes through the same pipeline: `ward.plan`, your executor, `ward.shape`. The model only ever writes the query, the identity is the principal your host passes in, never something from the tool input.
 
-Now the nice part is that you build the tool per request, for a principal you already verified. So the description and the input schema come from `ward.tool(principal)` and only cover the entities, actions, fields, and relations that user can reach. A shared MCP server lists its tools before it knows who is asking, so it has to advertise a catalog wide listing with no field names, here the model gets the tailored one for free.
+Now the nice part is that you build the tool per request, for a principal you already verified. So the description and the input schema come from `ward.tool(principal, { name, detail })` and only cover the entities, actions, fields, and relations that user can reach. A shared MCP server lists its tools before it knows who is asking, so it has to advertise a catalog wide listing with no field names, here the model gets the tailored one for free.
 
 ## ✨ Features
 
@@ -80,6 +80,8 @@ const tools = { queryStore: wardTool({ ward, principal, execute: executor.execut
 | `onError` | receives the real cause of a host or adapter failure, with the stage (`execute`, `shape`, `internal`) |
 | `name` | `wardTools` only, the key the tool is registered under |
 
+The core helper now takes an options object, `ward.tool(principal, { name?: string, detail?: "full" | "entities" })`. The adapter forwards its `name` and `detail` options to that helper.
+
 ### Where the principal comes from
 
 So identity is the host's job here. This package does not verify tokens and does not read anything about the user from the model's input, it plans every call for the principal you passed when you built the tool. Build a new tool for each request, don't cache one across users, since the principal and the tailored description are baked in.
@@ -95,6 +97,8 @@ A malformed principal (an empty `sub` for example) throws a `WardConfigError` wh
 | `EXECUTION_FAILED`, `ADAPTER_MISCONFIGURED`, `INVALID_RESULT`, or anything thrown | `{ error }` with the code and a generic message | `outcome: <code>`, `caller`, plus the real error in `error` |
 
 `execute` never throws, so the SDK never turns a refusal into a `tool-error` part and the model always gets something it can read. Failures are also sent to the model as an `error-json` tool result (through `toModelOutput`), so providers that can flag a tool result as an error do so. `caller` is `{ sub, act }` from your principal, and it is on every event, a refused query is still attributed to the user and the agent that tried it.
+
+Core owns the shared pipeline, error redaction, and audit helpers, and the audit types remain available from `@wardql/ai-sdk`. Returned withheld errors reach `onError(error, stage)` as well as exceptions; a throwing error hook cannot break the call. `UNAUTHENTICATED` always becomes `Authentication failed` with an empty path, including when an executor returns it. Other errors expose exactly `code`, `message`, and `path`.
 
 Use `isWardToolFailure(output)` to tell a failure from a result when you read `toolResults` yourself.
 

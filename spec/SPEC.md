@@ -155,7 +155,7 @@ Names coming from the query (entities, fields, relations) are looked up as own k
 
 So the tool definition handed to the LLM (name, description, and query JSON Schema) is part of the access surface too, since it tells the model what exists.
 
-- The host-facing tool helper (`ward.tool(principal)` in TypeScript) requires a principal. The description lists only the entities the principal can reach, the actions it can use on each, the fields its matched rule lets it see, and only the relations whose target entity it can `find`. The query schema's `entity` enum is narrowed to the same entities. When nothing is reachable the description says so.
+- The host-facing tool helper (`ward.tool(principal, options?)` in TypeScript, where options is `{ name?: string, detail?: "full" | "entities" }`) requires a principal. The description lists only the entities the principal can reach, the actions it can use on each, the fields its matched rule lets it see, and only the relations whose target entity it can `find`. The query schema's `entity` enum is narrowed to the same entities. When nothing is reachable the description says so. Detail defaults to `"full"`; `"entities"` omits fields and relations while keeping the same principal scope. A custom name goes in the options object, for example `ward.tool(principal, { name: "store_query" })`.
 - Called on a catalog alone with no policy and principal (`describeTool(catalog)` in TypeScript), it describes every exposed field, relation, and action. That is a developer view of the whole catalog, for docs and debugging, and must not be handed to an LLM acting for a user.
 - Hidden (`exposed: false`) fields never appear in either view.
 
@@ -194,6 +194,10 @@ Some codes never come out of `plan` or `shape`, they belong to the code around t
 | `UNAUTHENTICATED` | host | the token could not be verified, so there is no principal |
 | `ADAPTER_MISCONFIGURED` | adapter | the plan names an entity or field the adapter has no mapping for, or the plan itself is malformed. This is a host bug, not something the LLM can fix |
 | `EXECUTION_FAILED` | adapter | the data source failed. Messages must not echo SQL text or parameter values |
+
+Host tool boundaries expose exactly `{ code, message, path }`, with no extra error properties. `EXECUTION_FAILED`, `ADAPTER_MISCONFIGURED`, and `INVALID_RESULT` keep their code but use a generic message and an empty path. Every `UNAUTHENTICATED` becomes `{ code: "UNAUTHENTICATED", message: "Authentication failed", path: [] }`. Other errors preserve their code, message, and path.
+
+The host pipeline plans for a verified principal, executes the plan, and shapes the result. It never throws: executor exceptions and unexpected failures become generic `EXECUTION_FAILED` errors. Original exceptions and returned withheld errors go to `onError(error, stage)` for host logging only, and a throwing hook cannot break the call. Audit hooks are awaited, their failures go to `onAuditError`, and neither hook can break a call. Before a plan exists, audit entity names must be own properties of the catalog and operations must be `find` or `count`, otherwise each value is null.
 
 ### 8.2 Adapter semantics
 

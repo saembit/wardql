@@ -1,6 +1,5 @@
 import type { ToolResultPart } from "ai";
-import type { QueryResult, Result, WardError } from "@wardql/core";
-import { toModelError } from "./errors";
+import { toModelError, type QueryResult, type Result, type WardError } from "@wardql/core";
 
 /** What the tool answers when a query is refused or fails, shaped so the model can read the code and retry */
 export interface WardToolFailure {

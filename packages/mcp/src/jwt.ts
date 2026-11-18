@@ -1,6 +1,5 @@
-import { fail, ok, parsePrincipal, type Principal, type Result } from "@wardql/core";
+import { fail, ok, parsePrincipal, unauthenticatedError, type Principal, type Result } from "@wardql/core";
 import { jwtVerify, type JWTPayload } from "jose";
-import { unauthenticatedError } from "./errors";
 import { resolveAlgorithms, resolveKey, type JWTKey, type JWTKeyOptions } from "./jwt-options";
 
 export interface PrincipalFromJWTOptions extends JWTKeyOptions {

@@ -1,19 +1,29 @@
-import { fail, wardError, type Plan, type Principal, type QueryResult, type Result, type Ward, type WardError } from "@wardql/core";
-import { isWithheldCode } from "./errors";
+import { wardError, type WardError } from "./errors";
+import { isWithheldCode } from "./host";
+import { fail, type Result } from "./result";
+import type { QueryResult } from "./schema/envelope";
+import type { Plan } from "./schema/plan";
+import type { Principal } from "./schema/principal";
+import type { Ward } from "./ward";
 
-export type FailureStage = "execute" | "shape" | "internal";
+export type PipelineFailureStage = "execute" | "shape" | "internal";
 
-export interface PipelineOptions {
+export interface ErrorHooks<Stage extends string> {
+  /** Receives the original failure for host logging, never for model output */
+  readonly onError?: (error: unknown, stage: Stage) => void;
+}
+
+export interface PipelineOptions extends ErrorHooks<PipelineFailureStage> {
   readonly ward: Ward;
   /** The principal the host verified for this request, already parsed */
   readonly principal: Principal;
   /** Runs a plan, for example `createDrizzleExecutor(...).execute` */
   readonly execute: (plan: Plan) => Promise<Result<unknown>>;
-  /** Receives the real cause of every failure the model only sees a generic message for */
-  readonly onError?: (error: unknown, stage: FailureStage) => void;
 }
 
 export interface PipelineState {
+  /** Marks an unexpected exception so hosts can preserve their audit attribution */
+  readonly isUnexpectedFailure?: true;
   readonly plan: Plan | null;
   readonly result: Result<QueryResult>;
 }
@@ -27,7 +37,7 @@ const UNEXPECTED_ERROR = wardError("EXECUTION_FAILED", "The tool hit an unexpect
  * @params stage - where it happened
  * @returns {void} - nothing, a throwing hook is ignored
  */
-export function reportError(options: PipelineOptions, error: unknown, stage: FailureStage): void {
+export function reportError<Stage extends string>(options: ErrorHooks<Stage>, error: unknown, stage: Stage): void {
   try {
     options.onError?.(error, stage);
   } catch {
@@ -36,7 +46,7 @@ export function reportError(options: PipelineOptions, error: unknown, stage: Fai
 }
 
 // Returned errors the model cannot fix are logged too, not only thrown ones
-function reportWithheld(options: PipelineOptions, error: WardError, stage: FailureStage): void {
+function reportWithheld(options: PipelineOptions, error: WardError, stage: PipelineFailureStage): void {
   if (isWithheldCode(error.code)) {
     reportError(options, error, stage);
   }
@@ -69,6 +79,7 @@ function shapeSafely(options: PipelineOptions, plan: Plan, raw: unknown): Result
 async function runSteps(options: PipelineOptions, input: unknown): Promise<PipelineState> {
   const [planError, plan] = options.ward.plan(options.principal, input);
   if (planError) {
+    reportWithheld(options, planError, "internal");
     return { plan: null, result: fail(planError) };
   }
   const [executeError, raw] = await executeSafely(options, plan);
@@ -90,6 +101,6 @@ export async function runPipeline(options: PipelineOptions, input: unknown): Pro
     return await runSteps(options, input);
   } catch (error: unknown) {
     reportError(options, error, "internal");
-    return { plan: null, result: fail(UNEXPECTED_ERROR) };
+    return { isUnexpectedFailure: true, plan: null, result: fail(UNEXPECTED_ERROR) };
   }
 }

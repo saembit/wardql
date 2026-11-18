@@ -1,6 +1,6 @@
 import { fail, ok, wardError } from "@wardql/core";
 import { afterEach, describe, expect, it } from "vitest";
-import { FIND_ORDERS, RAW_ORDER_ROWS, createHarness, toPrincipal, type Harness } from "./fixtures";
+import { FIND_ORDERS, RAW_ORDER_ROWS, createHarness, toPrincipal, ward, type Harness } from "./fixtures";
 
 let harness: Harness;
 
@@ -103,6 +103,65 @@ describe("query errors the model can fix", () => {
 });
 
 describe("host and adapter failures", () => {
+  it.each(["EXECUTION_FAILED", "ADAPTER_MISCONFIGURED", "INVALID_RESULT"] as const)("reports returned %s to onError without exposing detail", async (code) => {
+    const detail = wardError(code, "select secret_column from private_table", ["private_column"]);
+    const reported: unknown[] = [];
+    harness = await createHarness({
+      execute: async () => fail(detail),
+      onError: (error, stage) => reported.push([error, stage]),
+    });
+    const outcome = await harness.call(FIND_ORDERS);
+    expect(reported).toEqual([[detail, "execute"]]);
+    expect(outcome.body).toEqual({ code, message: expect.stringMatching(/server side problem/), path: [] });
+    expect(outcome.text).not.toContain("secret_column");
+    expect(outcome.text).not.toContain("private_column");
+    expect(harness.events[0]?.error).toEqual(detail);
+  });
+
+  it("reports shaping errors using the existing internal stage", async () => {
+    const reported: unknown[] = [];
+    harness = await createHarness({
+      execute: async () => ok({ rows: "secret_column" }),
+      onError: (error, stage) => reported.push([error, stage]),
+    });
+    const outcome = await harness.call(FIND_ORDERS);
+    expect(reported).toEqual([[harness.events[0]?.error, "internal"]]);
+    expect(outcome.body).toMatchObject({ code: "INVALID_RESULT", path: [] });
+    expect(outcome.text).not.toContain("secret_column");
+  });
+
+  it("still names the verified caller on an internal exception and withholds its detail", async () => {
+    const failure = new Error("secret_column");
+    const reported: unknown[] = [];
+    harness = await createHarness({
+      ward: { ...ward, plan: () => { throw failure; } },
+      onError: (error, stage) => reported.push([error, stage]),
+    });
+    const outcome = await harness.call(FIND_ORDERS);
+    expect(reported).toEqual([[failure, "internal"]]);
+    expect(harness.events[0]).toMatchObject({ caller: { sub: expect.any(String) }, audit: null, error: { message: "The tool handler hit an unexpected exception" } });
+    expect(outcome.body).toMatchObject({ code: "EXECUTION_FAILED", path: [] });
+    expect(outcome.text).not.toContain("secret_column");
+  });
+
+  it("answers safely when onError throws for a returned failure", async () => {
+    harness = await createHarness({
+      execute: async () => fail(wardError("EXECUTION_FAILED", "secret_column")),
+      onError: () => { throw new Error("logger failed"); },
+    });
+    const outcome = await harness.call(FIND_ORDERS);
+    expect(outcome.body).toMatchObject({ code: "EXECUTION_FAILED", path: [] });
+    expect(outcome.text).not.toContain("secret_column");
+  });
+
+  it("strips extra error properties before serializing", async () => {
+    const detail = { ...wardError("TYPE_MISMATCH", "Expected a number", ["where", "value"]), secret: "private" };
+    harness = await createHarness({ execute: async () => fail(detail) });
+    const outcome = await harness.call(FIND_ORDERS);
+    expect(outcome.body).toEqual({ code: detail.code, message: detail.message, path: detail.path });
+    expect(outcome.text).not.toContain("private");
+  });
+
   it("gives the model a generic message and the audit hook the detail", async () => {
     const detail = wardError("EXECUTION_FAILED", "Database query failed (SQLSTATE 42P01)");
     harness = await createHarness({ execute: async () => fail(detail) });
