@@ -6,7 +6,7 @@
 
 </div>
 
-<!--TODO: add demo.gif here once it is ready for the root README-->
+<img src="demo.gif" alt="A prompt injected agent asks for every tenant's orders and salaries, wardql refuses or scopes each call to the caller's own tenant" width="800">
 
 ## 📖 About
 

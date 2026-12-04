@@ -4,9 +4,9 @@
 
 **Give your MCP clients a query tool, keep the access control on your side.**
 
-</div>
+[![npm](https://img.shields.io/npm/v/@wardql/mcp)](https://www.npmjs.com/package/@wardql/mcp) [![CI](https://github.com/saembit/wardql/actions/workflows/ci.yml/badge.svg)](https://github.com/saembit/wardql/actions/workflows/ci.yml) [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](https://github.com/saembit/wardql/blob/main/LICENSE)
 
-<!--TODO: badges once published-->
+</div>
 
 ## 📖 About
 
@@ -28,8 +28,6 @@ It also ships **principalFromJWT**, a small [`jose`](https://github.com/panva/jo
 ```sh
 pnpm add @wardql/mcp @wardql/core @modelcontextprotocol/sdk
 ```
-
-<!--TODO: not published yet-->
 
 ## 🚀 Usage
 

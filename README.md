@@ -6,13 +6,13 @@
 
 <a href="examples/two-tenants"><img src="examples/two-tenants/demo.gif" alt="A prompt injected agent asks for every tenant's orders and salaries, wardql refuses or scopes each call to the caller's own tenant" width="800"></a>
 
-</div>
+[![npm](https://img.shields.io/npm/v/@wardql/core)](https://www.npmjs.com/package/@wardql/core) [![CI](https://github.com/saembit/wardql/actions/workflows/ci.yml/badge.svg)](https://github.com/saembit/wardql/actions/workflows/ci.yml) [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](https://github.com/saembit/wardql/blob/main/LICENSE)
 
-<!--TODO: badges once published-->
+</div>
 
 ## 📖 About
 
-So wardql is a query middleware for agentic AI. Your chatbot or agent never writes SQL and never sees a token, it writes a small JSON query, and the host app attaches who the user actually is. wardql checks that query against your catalog and access policy and hands back a plan that is already scoped to that user, then an adapter runs it.
+So wardql is a small JSON query language for agentic AI, plus the policy engine that scopes every query to the real user. Your chatbot or agent never writes SQL and never sees a token, it writes a small JSON query, and the host app attaches who the user actually is. wardql checks that query against your catalog and access policy and hands back a plan that is already scoped to that user, then an adapter runs it.
 
 Now the point is that access control lives in deterministic code, not in the prompt. A prompt injection can make the model ask for anything it wants, however the answer it gets back is still filtered to the current user's tenant, rows, and fields.
 
@@ -49,8 +49,6 @@ pnpm add @wardql/core @wardql/drizzle
 # Optional transport and AI SDK integrations
 pnpm add @wardql/mcp @wardql/ai-sdk
 ```
-
-<!--TODO: not published yet-->
 
 ## 🚀 Usage
 
@@ -176,7 +174,7 @@ pnpm spec:gen    # regenerate spec/schemas after changing a Zod schema
 - [x] `@wardql/mcp` server and JWT verification helper
 - [x] `@wardql/ai-sdk` Vercel AI SDK tool
 - [x] Demo: two tenants and a failing prompt injection
-- [ ] First npm release (0.1.0)
+- [x] First npm release (0.1.0)
 - [ ] `@wardql/prisma`, `@wardql/trpc`, Cedar/OPA policy engines
 - [ ] Core in dusk compiled to WASM, Geas policies
 

@@ -4,9 +4,9 @@
 
 **Run wardql's policy-scoped plans through Drizzle and Postgres.**
 
-</div>
+[![npm](https://img.shields.io/npm/v/@wardql/drizzle)](https://www.npmjs.com/package/@wardql/drizzle) [![CI](https://github.com/saembit/wardql/actions/workflows/ci.yml/badge.svg)](https://github.com/saembit/wardql/actions/workflows/ci.yml) [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](https://github.com/saembit/wardql/blob/main/LICENSE)
 
-<!--TODO: badges once published-->
+</div>
 
 ## 📖 About
 
@@ -27,8 +27,6 @@ The planner decides what a principal may ask for, this adapter only turns that a
 ```sh
 pnpm add @wardql/drizzle @wardql/core drizzle-orm
 ```
-
-<!--TODO: not published yet-->
 
 ## 🚀 Usage
 

@@ -4,9 +4,9 @@
 
 **Hand `generateText` a data tool, keep the access control on your side.**
 
-</div>
+[![npm](https://img.shields.io/npm/v/@wardql/ai-sdk)](https://www.npmjs.com/package/@wardql/ai-sdk) [![CI](https://github.com/saembit/wardql/actions/workflows/ci.yml/badge.svg)](https://github.com/saembit/wardql/actions/workflows/ci.yml) [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](https://github.com/saembit/wardql/blob/main/LICENSE)
 
-<!--TODO: badges once published-->
+</div>
 
 ## 📖 About
 
@@ -28,8 +28,6 @@ Now the nice part is that you build the tool per request, for a principal you al
 ```sh
 pnpm add @wardql/ai-sdk @wardql/core ai
 ```
-
-<!--TODO: not published yet-->
 
 `ai` is a peer dependency, version 7.
 
