@@ -38,6 +38,15 @@ describe("compareAttribute", () => {
     ["contains", "hello", "ell", null],
     ["contains", ["superadmin"], "admin", false],
     ["contains", 5, "5", null],
+    ["contains", ["13"], 13, null],
+    ["contains", ["13", "14"], 13, null],
+    ["contains", [12, "13"], 13, false],
+    ["contains", [12, 13], 13, true],
+    ["contains", [], 13, false],
+    ["contains", [12, { id: 13 }], 13, null],
+    ["contains", [13, ["x"]], 13, null],
+    ["contains", ["staff", null], "staff", null],
+    ["contains", [true], "true", null],
     ["startsWith", "hello", "he", true],
     ["startsWith", 5, "5", null],
     ["lt", 1, 2, true],
@@ -79,6 +88,14 @@ describe("evaluateCondition", () => {
   it("never lets not turn a missing claim into a match", () => {
     expect(evaluateCondition({ not: { field: "claims.clearance", op: "lt", value: 3 } }, principal)).toBe(false);
     expect(evaluateCondition({ not: { not: { field: "claims.clearance", op: "lt", value: 3 } } }, principal)).toBe(false);
+  });
+
+  it("never lets not(contains) match an array with no member of the literal's type", () => {
+    const condition = { not: { field: "claims.blockedGroups", op: "contains", value: 13 } } as const;
+    expect(evaluateCondition(condition, { sub: "u", claims: { blockedGroups: ["13"] } })).toBe(false);
+    expect(evaluateCondition(condition, { sub: "u", claims: { blockedGroups: [{ id: 13 }, 12] } })).toBe(false);
+    expect(evaluateCondition(condition, { sub: "u", claims: { blockedGroups: [12] } })).toBe(true);
+    expect(evaluateCondition(condition, { sub: "u", claims: { blockedGroups: [] } })).toBe(true);
   });
 
   it("never lets not turn a wrongly shaped claim into a match", () => {
@@ -146,12 +163,22 @@ describe("calendar-valid datetimes", () => {
     ["2000-02-29", "2000-02-29T00:00:00.000Z"],
     ["0000-02-29", "0000-02-29T00:00:00.000Z"],
     ["0099-01-01T00:00", "0099-01-01T00:00:00.000Z"],
-    ["2024-02-29T23:59:59.123456-02:30", "2024-03-01T02:29:59.123Z"],
+    ["2024-02-29T23:59:59.123-02:30", "2024-03-01T02:29:59.123Z"],
+    ["2024-02-29T23:59:59.5Z", "2024-02-29T23:59:59.500Z"],
     ["2026-01-01T00:00:00+14:00", "2025-12-31T10:00:00.000Z"],
   ])("preserves the instant of %s", (value, expected) => {
     expect(isDatetime(value)).toBe(true);
     expect(parseDatetime(value).toISOString()).toBe(expected);
   });
+
+  it.each(["2026-01-01T00:00:00.0005Z", "2026-01-01T00:00:00.1234", "2024-02-29T23:59:59.123456-02:30", "2026-01-01T00:00:00.9999999Z"])(
+    "rejects sub-millisecond precision in %s instead of truncating it",
+    (value) => {
+      expect(isDatetime(value)).toBe(false);
+      expect(compareAttribute(value, "gt", "2025-01-01")).toBeNull();
+      expect(compareAttribute("2027-01-01", "gt", value)).toBeNull();
+    },
+  );
 
   it.each([42, true, "staff"])("contains accepts scalar array member %s", (value) => {
     expect(compareAttribute([value], "contains", value)).toBe(true);

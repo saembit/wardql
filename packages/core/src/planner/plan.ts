@@ -20,6 +20,8 @@ export interface PlanInput {
   readonly query: unknown;
 }
 
+const PLAN_FAILED_MESSAGE = "The query could not be processed";
+
 interface Scoped {
   readonly rule: Rule;
   readonly scope: FieldScope;
@@ -154,12 +156,13 @@ function planCount(input: PlanInput, query: CountQuery, entity: EntityDefinition
  * @returns {Result<Plan>} - the plan to execute, or the reason it was refused
  */
 export function planQuery(input: PlanInput): Result<Plan> {
-  // Never throw on untrusted input, any unexpected failure becomes a refusal
+  // Never throw on untrusted input, any unexpected failure becomes a refusal. The thrown message
+  // can describe internals, so the model only gets a generic one
+  // TODO: report the original once the ward has an error hook to hand it to
   try {
     return planUnsafe(input);
-  } catch (error: unknown) {
-    const detail = error instanceof Error ? error.message : String(error);
-    return fail(wardError("INVALID_REQUEST", `Query could not be processed: ${detail}`));
+  } catch {
+    return fail(wardError("INVALID_REQUEST", PLAN_FAILED_MESSAGE));
   }
 }
 

@@ -75,7 +75,7 @@ const tools = { queryStore: wardTool({ ward, principal, execute: executor.execut
 | `principal` | `{ sub, act?, claims? }`, already verified by your host for this request |
 | `execute` | runs a plan and returns `[error, raw]`, for example `createDrizzleExecutor(...).execute` |
 | `detail` | `"full"` (default) lists the fields this principal can see, `"entities"` names entities only |
-| `onAudit` | receives one event per tool call, awaited before the result goes back |
+| `onAudit` | receives one event per tool call, awaited with no timeout before the result goes back |
 | `onAuditError` | receives whatever `onAudit` threw |
 | `onError` | receives the real cause of a host or adapter failure, with the stage (`execute`, `shape`, `internal`) |
 | `name` | `wardTools` only, the key the tool is registered under |
@@ -95,10 +95,13 @@ A malformed principal (an empty `sub` for example) throws a `WardConfigError` wh
 | ok | the shaped result, `{ op, rows, notices }` or `{ op, count, suppressed, notices }` | `outcome: "ok"`, `caller`, `audit` from the plan |
 | query error (`INVALID_REQUEST`, `FORBIDDEN`, `UNKNOWN_FIELD`, `FIELD_FORBIDDEN`, ...) | `{ error: { code, message, path } }` | `outcome: <code>`, `caller` (who tried), `audit: null` |
 | `EXECUTION_FAILED`, `ADAPTER_MISCONFIGURED`, `INVALID_RESULT`, or anything thrown | `{ error }` with the code and a generic message | `outcome: <code>`, `caller`, plus the real error in `error` |
+| any other error the executor returns | `{ error }` with `EXECUTION_FAILED` and a generic message | `outcome: "EXECUTION_FAILED"`, `caller`, plus the executor's own error in `error` |
 
 `execute` never throws, so the SDK never turns a refusal into a `tool-error` part and the model always gets something it can read. Failures are also sent to the model as an `error-json` tool result (through `toModelOutput`), so providers that can flag a tool result as an error do so. `caller` is `{ sub, act }` from your principal, and it is on every event, a refused query is still attributed to the user and the agent that tried it.
 
-Core owns the shared pipeline, error redaction, and audit helpers, and the audit types remain available from `@wardql/ai-sdk`. Returned withheld errors reach `onError(error, stage)` as well as exceptions; a throwing error hook cannot break the call. `UNAUTHENTICATED` always becomes `Authentication failed` with an empty path, including when an executor returns it. Other errors expose exactly `code`, `message`, and `path`.
+Core owns the shared pipeline, error redaction, and audit helpers, and the audit types remain available from `@wardql/ai-sdk`. Returned withheld errors reach `onError(error, stage)` as well as exceptions; a throwing error hook cannot break the call. `UNAUTHENTICATED` always becomes `Authentication failed` with an empty path. An error the executor returns is never a planner error, so a code other than the three withheld ones (an `UNAUTHENTICATED` or `TYPE_MISMATCH` from the executor included) becomes `EXECUTION_FAILED`, and the original goes to `onError` and the audit event. Other errors expose exactly `code`, `message`, and `path`, and anything that is not a well formed error with a known code becomes the generic `EXECUTION_FAILED`.
+
+`onAudit` is awaited with no timeout, so a hook that never settles holds the tool result forever. If your audit sink can hang (a network write, say), bound it yourself, for example by racing the write against a timer inside the hook.
 
 Use `isWardToolFailure(output)` to tell a failure from a result when you read `toolResults` yourself.
 

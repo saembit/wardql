@@ -1,5 +1,5 @@
 import {
-  emitAudit, fail, isWithheldCode, readAuditTarget, reportError, runPipeline, toAuditCaller, wardError,
+  emitAudit, fail, readAuditTarget, reportError, runPipeline, toAuditCaller, toAuditError, wardError,
   type PipelineOptions, type PipelineState,
 } from "@wardql/core";
 import type { AuditHooks, WardAuditEvent } from "./audit";
@@ -22,6 +22,7 @@ function toAuditEvent(
   startedAt: number,
 ): WardAuditEvent {
   const [error] = state.result;
+  const detail = toAuditError(error, state.withheldError);
   return {
     ...(typeof call?.toolCallId === "string" ? { toolCallId: call.toolCallId } : {}),
     // Refused queries are still attributed, the verified caller is known before planning
@@ -30,7 +31,7 @@ function toAuditEvent(
     ...readAuditTarget(options.ward, input, state.plan),
     outcome: error ? error.code : "ok",
     durationMs: performance.now() - startedAt,
-    ...(error && isWithheldCode(error.code) ? { error } : {}),
+    ...(detail ? { error: detail } : {}),
   };
 }
 

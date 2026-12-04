@@ -3,6 +3,7 @@ import { and, eq, gt, gte, inArray, isNotNull, isNull, like, lt, lte, ne, not, n
 import type { PgColumn } from "drizzle-orm/pg-core";
 import { resolveColumn, type ColumnMap } from "./columns";
 import { malformedPlanError } from "./errors";
+import { columnKindOf } from "./temporal";
 import { escapeLikePattern, toColumnValue } from "./values";
 
 /** The columns a filter may reference, plus the entity name for error messages */
@@ -49,6 +50,10 @@ function translateSet(column: PgColumn, leaf: Leaf, op: "in" | "nin", path: Erro
 function translateText(column: PgColumn, leaf: Leaf, path: ErrorPath): Result<SQL> {
   if (typeof leaf.value !== "string") {
     return fail(malformedPlanError(`\`${leaf.op}\` requires a string`, [...path, "value"]));
+  }
+  // LIKE on a date/time column would compare its text form, which follows the session DateStyle and TimeZone
+  if (columnKindOf(column) !== "other") {
+    return fail(malformedPlanError(`\`${leaf.op}\` cannot be used on a date/time column`, [...path, "op"]));
   }
 
   // The pattern is bound as a parameter, and LIKE is case sensitive in Postgres

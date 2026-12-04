@@ -15,7 +15,7 @@ function expectNoLeak(output: unknown): void {
 describe("adapter and host failures", () => {
   it("normalizes returned authentication detail before the model sees it", async () => {
     const detail = wardError("UNAUTHENTICATED", SECRET_DETAIL, ["columns.orders"]);
-    const harness = createHarness({ execute: async () => fail(detail) });
+    const harness = createHarness({ ward: { ...ward, plan: () => fail(detail) } });
     const output = await harness.call(FIND_ORDERS);
     expect(output).toEqual({ error: { code: "UNAUTHENTICATED", message: "Authentication failed", path: [] } });
     expectNoLeak(output);
@@ -27,7 +27,7 @@ describe("adapter and host failures", () => {
 
   it("strips extra properties from query errors", async () => {
     const detail = { ...wardError("TYPE_MISMATCH", "Expected a number", ["where", "value"]), secret: SECRET_DETAIL };
-    const output = await createHarness({ execute: async () => fail(detail) }).call(FIND_ORDERS);
+    const output = await createHarness({ ward: { ...ward, plan: () => fail(detail) } }).call(FIND_ORDERS);
     expect(output).toEqual({ error: { code: detail.code, message: detail.message, path: detail.path } });
     expectNoLeak(output);
   });
@@ -104,9 +104,12 @@ describe("adapter and host failures", () => {
     expect(harness.events[0]).not.toHaveProperty("error");
   });
 
-  it("passes an unexpected code from the executor through untouched", async () => {
+  it("withholds a query error code returned by the executor and audits the original", async () => {
     const odd: WardError = wardError("TYPE_MISMATCH", "total must be a number", ["where", "value"]);
-    const output = await createHarness({ execute: async () => fail(odd) }).call(FIND_ORDERS);
-    expect(output).toEqual({ error: odd });
+    const harness = createHarness({ execute: async () => fail(odd) });
+    const output = await harness.call(FIND_ORDERS);
+    expect(output).toEqual({ error: { code: "EXECUTION_FAILED", message: expect.stringMatching(GENERIC), path: [] } });
+    expect(harness.errors).toEqual([{ error: odd, stage: "execute" }]);
+    expect(harness.events[0]).toMatchObject({ outcome: "EXECUTION_FAILED", error: odd, audit: { rule: "orders-staff" } });
   });
 });

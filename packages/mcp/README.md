@@ -84,8 +84,13 @@ Bad options throw a `WardConfigError` when you call `principalFromJWT`, since th
 | query error (`INVALID_REQUEST`, `FORBIDDEN`, `UNKNOWN_FIELD`, ...) | `isError` with `{code, message, path}` | `outcome: <code>`, `caller` (who tried), `audit: null` |
 | `UNAUTHENTICATED` | `isError`, generic message | `outcome: "UNAUTHENTICATED"`, `caller: null`, `audit: null` |
 | `EXECUTION_FAILED`, `ADAPTER_MISCONFIGURED`, `INVALID_RESULT` | `isError`, the code and a generic message | `outcome: <code>`, plus the real error in `error` |
+| any other error the executor returns | `isError`, `EXECUTION_FAILED` and a generic message | `outcome: "EXECUTION_FAILED"`, plus the executor's own error in `error` |
 
 The handler never throws. An exception inside `resolvePrincipal` or `execute` becomes a generic error for the model and is handed to `onError(error, stage)`. Returned `EXECUTION_FAILED`, `ADAPTER_MISCONFIGURED`, and `INVALID_RESULT` errors now reach `onError` too, with `execute` for executor failures and `internal` for planning or shaping failures. The existing stages remain `resolvePrincipal`, `execute`, and `internal`, and a throwing `onError` cannot break the call. Core owns the shared pipeline, error redaction, and audit helpers, while the audit types remain available from `@wardql/mcp`. `onAudit` is awaited before the result goes back, and if it throws, the error goes to `onAuditError` and the call still answers.
+
+Now an error the executor returns is never a planner error, so whatever its code the model gets a withheld one, a code other than the three above becomes `EXECUTION_FAILED`, and every returned error reaches `onError` with the `execute` stage. Anything that is not a well formed `{ code, message, path }` with a known code also becomes the generic `EXECUTION_FAILED` before it is serialized.
+
+`onAudit` is awaited with no timeout, so a hook that never settles holds the tool response forever. If your audit sink can hang (a network write, say), bound it yourself, for example by racing the write against a timer inside the hook.
 
 ## 🧩 The tool schema tradeoff
 

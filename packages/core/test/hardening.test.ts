@@ -76,6 +76,13 @@ describe("untrusted input never throws", () => {
     expect(error?.code).toBe("QUERY_TOO_COMPLEX");
   });
 
+  it("refuses a query that throws while being read, without echoing the thrown message", () => {
+    const hostile = { op: "find", entity: "docs", get fields(): string[] { throw new Error("SECRET internal detail"); } };
+    const [error, plan] = ward.plan(principal, hostile);
+    expect(plan).toBeNull();
+    expect(error).toEqual({ code: "INVALID_REQUEST", message: "The query could not be processed", path: [] });
+  });
+
   it("refuses a malformed principal", () => {
     const [error] = ward.plan(null as never, { op: "count", entity: "docs" });
     expect(error?.code).toBe("INVALID_REQUEST");
@@ -204,6 +211,21 @@ describe("shaping refuses nested values in scalar fields", () => {
     expect(error?.code).toBe("INVALID_RESULT");
   });
 
+  it("never reads a selected root field from the row's prototype", () => {
+    const row = Object.assign(Object.create({ id: "from-prototype" }), { author: { name: "n" } });
+    const [error, result] = shapeResult(findPlan, { rows: [row] });
+    expect(error).toBeNull();
+    expect(result).toMatchObject({ rows: [{ id: null, author: { name: "n" } }] });
+  });
+
+  it("never reads a join object or a joined field from a prototype", () => {
+    const inheritedJoin = Object.assign(Object.create({ author: { name: "from-prototype" } }), { id: "d1" });
+    const inheritedName = { id: "d2", author: Object.create({ name: "from-prototype" }) };
+    const [error, result] = shapeResult(findPlan, { rows: [inheritedJoin, inheritedName] });
+    expect(error).toBeNull();
+    expect(result).toMatchObject({ rows: [{ id: "d1", author: null }, { id: "d2", author: { name: null } }] });
+  });
+
   it("keeps dates, bigints, and binary as JSON scalars", () => {
     const rows = [
       { id: new Date("2026-01-02T03:04:05.000Z"), author: { name: 7n } },
@@ -224,7 +246,7 @@ describe("invalid datetime inputs fail closed", () => {
   const dateCatalog = { entities: { events: { fields: { happenedAt: { type: "datetime" } } } } } as const;
   const rule = { id: "events", entity: "events", actions: ["count"] } as const;
 
-  it.each(["2026-02-30", "2026-01-01T24:00", "2026-01-01T23:59:60Z"])("refuses query and policy datetime %s", (value) => {
+  it.each(["2026-02-30", "2026-01-01T24:00", "2026-01-01T23:59:60Z", "2026-01-01T00:00:00.0005Z"])("refuses query and policy datetime %s", (value) => {
     const ward = createWard({ catalog: dateCatalog, policy: { rules: [{ ...rule, actions: [...rule.actions] }] } });
     const [error] = ward.plan(principal, { op: "count", entity: "events", where: { field: "happenedAt", op: "eq", value } });
     expect(error).toMatchObject({ code: "TYPE_MISMATCH", path: ["where", "value"] });

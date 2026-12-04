@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { wardError, type WardError } from "./errors";
 import { fail, ok, type Result } from "./result";
+import { getOwn } from "./schema/common";
 import type { CountResult, FindResult, QueryResult } from "./schema/envelope";
 import type { CountPlan, FindPlan, Join, Notice, Plan } from "./schema/plan";
 
@@ -73,15 +74,16 @@ function nestedValueError(): WardError {
   return wardError("INVALID_RESULT", "Adapter returned an object or array for a scalar field");
 }
 
-// Catalog fields are all scalars, so a nested value under one is an adapter bug that could carry anything
+// Catalog fields are all scalars, so a nested value under one is an adapter bug that could carry anything.
+// Own properties only, so a value on the row's prototype never reaches a result
 function pick(row: Row, keys: readonly string[]): Result<ProjectedRow> {
-  const entries = keys.map((key) => [key, toJSONValue(row[key])] as const);
+  const entries = keys.map((key) => [key, toJSONValue(getOwn(row, key))] as const);
   const isNested = entries.some(([, value]) => value !== null && typeof value === "object");
   return isNested ? fail(nestedValueError()) : ok(Object.fromEntries(entries));
 }
 
 function pickJoin(row: Row, join: Join): Result<ProjectedRow | null> {
-  const related = row[join.relation];
+  const related = getOwn(row, join.relation);
   return isRow(related) ? pick(related, join.select) : ok(null);
 }
 

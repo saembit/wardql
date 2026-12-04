@@ -52,7 +52,7 @@ export type { Ward, WardConfig, WardToolOptions } from "./ward";
 export { buildSpecSchemas } from "./spec-schemas";
 export type { SpecSchemaName } from "./spec-schemas";
 
-export { emitAudit, isWithheldCode, readAuditTarget, toAuditCaller, toModelError, unauthenticatedError } from "./host";
+export { emitAudit, isWithheldCode, readAuditTarget, toAuditCaller, toAuditError, toModelError, unauthenticatedError } from "./host";
 export type { AuditCaller, AuditHooks, AuditOutcome, BaseAuditEvent } from "./host";
 export { reportError, runPipeline } from "./pipeline";
 export type { ErrorHooks, PipelineFailureStage, PipelineOptions, PipelineState } from "./pipeline";

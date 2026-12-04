@@ -130,6 +130,8 @@ Hidden fields still need columns. A field with `exposed: false` is commonly what
 
 Pass `catalog: ward.catalog` to `createDrizzleExecutor` to check every catalog entity and field once at creation. A missing table or column throws `WardConfigError`, since that is a startup configuration bug. If you need the same check as a value, call `checkDrizzleMapping(catalog, tables)`, which returns `[error, value]`.
 
+Now date/time columns get one more check. A `timestamp`, `timestamptz`, or `date` column, in string or date mode, must back a `datetime` field. `time`, `time with time zone`, and `interval` columns are refused with `ADAPTER_MISCONFIGURED`, since a datetime cannot be compared with them without leaning on the session `TimeZone`; keep them out of the catalog or expose them some other way.
+
 ## 🔗 Relations and joins
 
 Now a one-level many-to-one relation in a plan becomes a left join. The adapter applies the related entity's policy filter from the plan in the join's `ON` condition, so a related row that is not allowed becomes `null` without removing its parent row. To-many relations and nested relation joins are outside this adapter's scope.
@@ -138,7 +140,7 @@ Now a one-level many-to-one relation in a plan becomes a left join. The adapter 
 
 So Postgres does the comparison work, which means SQL's three-valued NULL logic applies: comparisons against NULL, including `ne`, `nin`, and `not` over an unknown comparison, do not match rows. Use `isNull` when NULL rows are what you want.
 
-- Offset-less datetime strings are read as UTC.
+- Offset-less datetime strings are read as UTC, and that holds whatever the Postgres session `TimeZone` is and whatever Drizzle `mode` the column uses. Every value compared with a date/time column is parsed by wardql and bound with an explicit cast: a `timestamptz` column gets the UTC instant, a `timestamp` column (without time zone) is treated as UTC wall clock time, and a `date` column counts as midnight UTC of its day, so `gte "2026-06-01T10:00:00Z"` does not match `2026-06-01`.
 - `contains` and `startsWith` use literal, case-sensitive Postgres `LIKE`; `%`, `_`, and backslashes are escaped with `escapeLikePattern` before the pattern is bound.
 - No implicit tiebreak is added to `orderBy`, so a page sorted on non-unique values is only as stable as Postgres makes it.
 
@@ -146,7 +148,7 @@ So Postgres does the comparison work, which means SQL's three-valued NULL logic 
 
 | Code | Meaning |
 |---|---|
-| `ADAPTER_MISCONFIGURED` | An entity or field has no table or column mapping, or the plan is malformed |
+| `ADAPTER_MISCONFIGURED` | An entity or field has no table or column mapping, a date/time column is of an unsupported type or backs a field that is not a `datetime`, or the plan is malformed |
 | `EXECUTION_FAILED` | The database query failed; its caller-facing message carries only the SQLSTATE when one is available |
 
 Now the raw driver error, including SQL and parameter detail, is sent to `onError(error, plan)` and never returned to the caller. Keep that hook for server-side logging and observability.

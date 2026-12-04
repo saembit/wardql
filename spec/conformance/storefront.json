@@ -128,6 +128,12 @@
         "entity": "employees",
         "actions": ["find"],
         "when": {"and": [{"field": "claims.roles", "op": "contains", "value": "dated-access"}, {"not": {"field": "claims.validUntil", "op": "gt", "value": "2027-01-01"}}]}
+      },
+      {
+        "id": "employees-unblocked",
+        "entity": "employees",
+        "actions": ["find"],
+        "when": {"and": [{"field": "claims.roles", "op": "contains", "value": "group-access"}, {"not": {"field": "claims.blockedGroups", "op": "contains", "value": 13}}]}
       }
     ]
   },
@@ -1052,6 +1058,69 @@
       "name": "when startsWith true is refused at parse time",
       "policy": {"rules": [{"id": "orders", "entity": "orders", "actions": ["find"], "when": {"not": {"field": "sub", "op": "startsWith", "value": true}}}]},
       "expect": {"error": {"code": "INVALID_POLICY", "path": ["rules", 0, "when", "not", "value"]}}
+    },
+    {
+      "type": "plan",
+      "name": "contains with no array member of the literal's type stays unknown under not",
+      "principal": {"sub": "u_grouped", "claims": {"roles": ["group-access"], "blockedGroups": ["13"]}},
+      "query": {"op": "find", "entity": "employees", "fields": ["id"]},
+      "expect": {"error": {"code": "FORBIDDEN", "path": []}}
+    },
+    {
+      "type": "plan",
+      "name": "contains with a non scalar array member stays unknown under not",
+      "principal": {"sub": "u_grouped", "claims": {"roles": ["group-access"], "blockedGroups": [{"id": 13}, 12]}},
+      "query": {"op": "find", "entity": "employees", "fields": ["id"]},
+      "expect": {"error": {"code": "FORBIDDEN", "path": []}}
+    },
+    {
+      "type": "plan",
+      "name": "contains is false for an array without the member, so not matches",
+      "principal": {"sub": "u_grouped", "claims": {"roles": ["group-access"], "blockedGroups": [12, "13"]}},
+      "query": {"op": "find", "entity": "employees", "fields": ["id"]},
+      "expect": {"plan": {"op": "find", "entity": "employees", "select": ["id"], "joins": [], "where": null, "orderBy": [], "limit": 20, "offset": 0, "notices": [], "audit": {"sub": "u_grouped", "act": null, "rule": "employees-unblocked"}}}
+    },
+    {
+      "type": "plan",
+      "name": "contains is false for an empty array, so not matches",
+      "principal": {"sub": "u_grouped", "claims": {"roles": ["group-access"], "blockedGroups": []}},
+      "query": {"op": "find", "entity": "employees", "fields": ["id"]},
+      "expect": {"plan": {"op": "find", "entity": "employees", "select": ["id"], "joins": [], "where": null, "orderBy": [], "limit": 20, "offset": 0, "notices": [], "audit": {"sub": "u_grouped", "act": null, "rule": "employees-unblocked"}}}
+    },
+    {
+      "type": "plan",
+      "name": "contains is true for an array with the member, so not does not match",
+      "principal": {"sub": "u_grouped", "claims": {"roles": ["group-access"], "blockedGroups": [12, 13]}},
+      "query": {"op": "find", "entity": "employees", "fields": ["id"]},
+      "expect": {"error": {"code": "FORBIDDEN", "path": []}}
+    },
+    {
+      "type": "plan",
+      "name": "query datetime with sub-millisecond precision is invalid",
+      "principal": "alice",
+      "query": {"op": "count", "entity": "orders", "where": {"field": "createdAt", "op": "gt", "value": "2026-01-01T00:00:00.0005Z"}},
+      "expect": {"error": {"code": "TYPE_MISMATCH", "path": ["where", "value"]}}
+    },
+    {
+      "type": "plan",
+      "name": "query datetime with millisecond precision is valid",
+      "principal": "alice",
+      "query": {"op": "count", "entity": "orders", "where": {"field": "createdAt", "op": "gt", "value": "2026-01-01T00:00:00.123Z"}},
+      "expect": {"plan": {"op": "count", "entity": "orders", "where": {"and": [{"field": "tenantId", "op": "eq", "value": "t1"}, {"field": "createdAt", "op": "gt", "value": "2026-01-01T00:00:00.123Z"}]}, "minGroupSize": null, "notices": [], "audit": {"sub": "u_alice", "act": null, "rule": "orders-staff"}}}
+    },
+    {
+      "type": "plan",
+      "name": "a datetime claim with sub-millisecond precision stays unknown under not",
+      "principal": {"sub": "u_dated", "claims": {"roles": ["dated-access"], "validUntil": "2026-01-01T00:00:00.0001Z"}},
+      "query": {"op": "find", "entity": "employees", "fields": ["id"]},
+      "expect": {"error": {"code": "FORBIDDEN", "path": []}}
+    },
+    {
+      "type": "plan",
+      "name": "a datetime claim with millisecond precision compares, so not matches",
+      "principal": {"sub": "u_dated", "claims": {"roles": ["dated-access"], "validUntil": "2026-01-01T00:00:00.001Z"}},
+      "query": {"op": "find", "entity": "employees", "fields": ["id"]},
+      "expect": {"plan": {"op": "find", "entity": "employees", "select": ["id"], "joins": [], "where": null, "orderBy": [], "limit": 20, "offset": 0, "notices": [], "audit": {"sub": "u_dated", "act": null, "rule": "employees-dated-access"}}}
     }
   ]
 }

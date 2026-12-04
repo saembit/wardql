@@ -51,6 +51,20 @@ function compareMembership(actual: unknown, value: FilterValue | undefined): Tru
   return list.includes(actual);
 }
 
+// Array membership. A member that is not a scalar, or an array with no member of the literal's
+// type, is a wrongly shaped claim and so unknown. An empty array contains nothing, a definite false
+function compareContains(actual: unknown, value: FilterValue | undefined): Truth {
+  if (!Array.isArray(actual) || !isScalar(value)) {
+    return null;
+  }
+  if (actual.length === 0) {
+    return false;
+  }
+  const members: readonly unknown[] = actual;
+  const isWellShaped = members.every(isScalar) && members.some((member) => typeof member === typeof value);
+  return isWellShaped ? members.includes(value) : null;
+}
+
 /**
  * Compares one principal attribute. A missing or wrongly shaped attribute is unknown for every
  * operator except isNull, and unknown never satisfies a rule, even under `not`. `contains` is
@@ -81,7 +95,7 @@ export function compareAttribute(actual: unknown, op: Operator, value: FilterVal
       return isMember === null ? null : !isMember;
     }
     case "contains":
-      return Array.isArray(actual) && isScalar(value) ? actual.includes(value) : null;
+      return compareContains(actual, value);
     case "startsWith":
       return typeof actual === "string" && typeof value === "string" ? actual.startsWith(value) : null;
     default:

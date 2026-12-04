@@ -1,8 +1,8 @@
 import type { RequestHandlerExtra } from "@modelcontextprotocol/sdk/shared/protocol.js";
 import type { CallToolResult, ServerNotification, ServerRequest } from "@modelcontextprotocol/sdk/types.js";
 import {
-  emitAudit, fail, isWithheldCode, readAuditTarget, reportError, runPipeline, toAuditCaller, toModelError,
-  unauthenticatedError, wardError, type Plan, type Principal, type QueryResult, type Result, type Ward,
+  emitAudit, fail, readAuditTarget, reportError, runPipeline, toAuditCaller, toAuditError, toModelError,
+  unauthenticatedError, wardError, type Plan, type Principal, type QueryResult, type Result, type Ward, type WardError,
 } from "@wardql/core";
 import type { AuditHooks, WardAuditEvent } from "./audit";
 
@@ -25,6 +25,8 @@ interface PipelineState {
   readonly principal: Principal | null;
   readonly plan: Plan | null;
   readonly result: Result<QueryResult>;
+  /** The executor's own error when the pipeline replaced it, for the audit event only */
+  readonly withheldError?: WardError;
 }
 
 const UNEXPECTED_ERROR = wardError("EXECUTION_FAILED", "The tool handler hit an unexpected exception");
@@ -55,11 +57,13 @@ async function runResolvedPipeline(options: WardHandlerOptions, args: unknown, e
     // The caller verified before the failure, so the audit event still names them
     return { principal, plan: null, result: fail(UNEXPECTED_ERROR) };
   }
-  return { principal, plan: state.plan, result: state.result };
+  const { plan, result, withheldError } = state;
+  return { principal, plan, result, ...(withheldError ? { withheldError } : {}) };
 }
 
 function toAuditEvent(ward: Ward, args: unknown, extra: WardRequestExtra, state: PipelineState, startedAt: number): WardAuditEvent {
   const [error] = state.result;
+  const detail = toAuditError(error, state.withheldError);
   return {
     requestId: extra.requestId,
     caller: state.principal ? toAuditCaller(state.principal) : null,
@@ -67,7 +71,7 @@ function toAuditEvent(ward: Ward, args: unknown, extra: WardRequestExtra, state:
     ...readAuditTarget(ward, args, state.plan),
     outcome: error ? error.code : "ok",
     durationMs: performance.now() - startedAt,
-    ...(error && isWithheldCode(error.code) ? { error } : {}),
+    ...(detail ? { error: detail } : {}),
   };
 }
 

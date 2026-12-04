@@ -73,6 +73,17 @@ describe("translateFilter", () => {
     expect(render({ field: "createdAt", op: "lt", value: "2024-03-01T02:00:00+02:00" }).params).toEqual(["2024-03-01T00:00:00.000Z"]);
   });
 
+  it("casts the bound instant explicitly, so the session TimeZone never reads it", () => {
+    expect(render({ field: "createdAt", op: "gte", value: "2024-03-01T02:00:00+02:00" })).toEqual({
+      sql: '"orders"."created_at" >= cast($1 as timestamptz)',
+      params: ["2024-03-01T00:00:00.000Z"],
+    });
+    expect(render({ field: "createdAt", op: "in", value: ["2024-03-01", "2024-03-02T00:00"] })).toEqual({
+      sql: '"orders"."created_at" in (cast($1 as timestamptz), cast($2 as timestamptz))',
+      params: ["2024-03-01T00:00:00.000Z", "2024-03-02T00:00:00.000Z"],
+    });
+  });
+
   it.each(["Asia/Tokyo", "America/New_York"])("binds a datetime with no offset as UTC under TZ=%s", (zone) => {
     const originalTZ = process.env.TZ;
     process.env.TZ = zone;
@@ -103,6 +114,8 @@ describe("translateFilter", () => {
     ["contains with a number", { field: "status", op: "contains", value: 1 }],
     ["isNull with a string", { field: "status", op: "isNull", value: "yes" }],
     ["a datetime that does not parse", { field: "createdAt", op: "gt", value: "tomorrow" }],
+    ["a number against a datetime column", { field: "createdAt", op: "eq", value: 1 }],
+    ["LIKE on a datetime column", { field: "createdAt", op: "startsWith", value: "2024" }],
     ["an operator outside the grammar", { field: "status", op: "regex", value: "a" } as unknown as Filter],
   ])("rejects %s", (_name, filter) => {
     const [error, condition] = translateFilter({ not: filter }, scope);

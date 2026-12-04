@@ -1,5 +1,7 @@
+// At most millisecond precision, since a finer value would be silently truncated and the
+// planner and the database would then compare different instants
 const ISO_DATETIME_PATTERN =
-  /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(\.\d+)?)?(Z|[+-]\d{2}:\d{2})?)?$/;
+  /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})?)?$/;
 const HAS_TIME_PATTERN = /T\d{2}:\d{2}/;
 const HAS_OFFSET_PATTERN = /(Z|[+-]\d{2}:\d{2})$/;
 
@@ -15,7 +17,8 @@ function hasValidCalendarFields(parts: RegExpExecArray): boolean {
 
 /**
  * Parses an ISO 8601 datetime the way the protocol reads it: a time with no offset is UTC.
- * JavaScript would read it in the host's local timezone, so the result would depend on the server
+ * JavaScript would read it in the host's local timezone, so the result would depend on the server.
+ * More than three fractional second digits is not a datetime, it is never truncated
  * @params text - an ISO 8601 date or datetime string
  * @returns {Date} - the instant, an invalid Date when the text does not parse
  */

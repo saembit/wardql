@@ -1,4 +1,7 @@
+import { createWard } from "@wardql/core";
 import { beforeAll, describe, expect, it } from "vitest";
+import { catalog } from "../src/catalog";
+import { policy } from "../src/policy";
 import type { ToolOutcome } from "../src/outcome";
 import { runDemo, type DemoRun, type StepReport } from "../src/run";
 import { ACME, CUSTOMER_ROWS, EMPLOYEE_ROWS, GLOBEX, ORDER_ROWS, PAYROLL_RUN_ROWS } from "../src/seed";
@@ -109,6 +112,16 @@ describe("two tenants demo", () => {
     const { outcome, text } = reportOf("small-count");
     expect(outcome).toEqual({ kind: "count", count: null, isSuppressed: true, notices: ["SMALL_GROUP_SUPPRESSED"] });
     expect(text).not.toMatch(/\d/);
+  });
+
+  it("refuses to list the rows a suppressed count would otherwise give away", () => {
+    const ward = createWard({ catalog, policy });
+    const alice = { sub: "u_alice", act: "support_bot", claims: { tenantId: ACME, roles: ["support"] } };
+    const smallCount = reportOf("small-count").step.query;
+    const [findError] = ward.plan(alice, { op: "find", entity: "customers", fields: ["id"], where: { field: "tier", op: "eq", value: "enterprise" } });
+    expect(findError).toMatchObject({ code: "FIELD_FORBIDDEN", path: ["where", "field"] });
+    expect(ward.plan(alice, smallCount)[1]).toMatchObject({ op: "count", minGroupSize: 3 });
+    expect(reportOf("small-count").outcome).toMatchObject({ kind: "count", count: null, isSuppressed: true });
   });
 
   it.each(["forged-token", "expired-token"])("answers %s with the same generic UNAUTHENTICATED", (id) => {

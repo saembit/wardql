@@ -36,7 +36,7 @@ This maps directly to the OWASP LLM Top 10 risks around prompt injection and exc
 - **Constrained query DSL**: `find` and `count`, filters, sorting, limits, one level relations. No raw SQL, unknown keys are rejected.
 - **Policy as data**: ordered first match rules with row filters, field allow/deny lists, limit caps, and fail closed claim resolution.
 - **Hidden fields**: tenant columns the LLM can't even see exist, but policy can filter on.
-- **Inference guards**: denied fields can't be filtered or sorted on, small counts are suppressed with zero included, so an empty result can't be told apart from a small one.
+- **Inference guards**: denied fields can't be filtered or sorted on, small counts are suppressed with zero included, so an empty result can't be told apart from a small one (for filters on fields the principal can't also `find` on).
 - **Audit ready plans**: every plan records the user, the acting agent, and the rule that allowed it.
 - **Refusal audit trail**: refused queries are attributed to the caller and acting agent too, so denied attempts do not disappear.
 - **Language agnostic**: the protocol is JSON Schema plus a conformance suite, the TypeScript package is the reference implementation.

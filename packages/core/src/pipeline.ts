@@ -26,9 +26,17 @@ export interface PipelineState {
   readonly isUnexpectedFailure?: true;
   readonly plan: Plan | null;
   readonly result: Result<QueryResult>;
+  /** The executor's own error when the result replaced it with EXECUTION_FAILED, for the audit event only */
+  readonly withheldError?: WardError;
+}
+
+interface ExecuteOutcome {
+  readonly result: Result<unknown>;
+  readonly withheldError?: WardError;
 }
 
 const UNEXPECTED_ERROR = wardError("EXECUTION_FAILED", "The tool hit an unexpected exception");
+const FOREIGN_EXECUTE_ERROR = wardError("EXECUTION_FAILED", "The executor returned an error that is not an execution failure");
 
 /**
  * Hands a failure to the host's `onError` hook, for server side logging only
@@ -52,18 +60,24 @@ function reportWithheld(options: PipelineOptions, error: WardError, stage: Pipel
   }
 }
 
-async function executeSafely(options: PipelineOptions, plan: Plan): Promise<Result<unknown>> {
+// An executor error is never a planner error, so whatever its code the model gets a withheld one.
+// The original always goes to the host, and to the audit event when it was replaced
+function withholdExecuteError(options: PipelineOptions, error: WardError): ExecuteOutcome {
+  reportError(options, error, "execute");
+  if (isWithheldCode(error.code)) {
+    return { result: fail(error) };
+  }
+  return { result: fail(FOREIGN_EXECUTE_ERROR), withheldError: error };
+}
+
+async function executeSafely(options: PipelineOptions, plan: Plan): Promise<ExecuteOutcome> {
   try {
     const [error, raw] = await options.execute(plan);
-    if (error) {
-      reportWithheld(options, error, "execute");
-      return fail(error);
-    }
-    return [null, raw];
+    return error ? withholdExecuteError(options, error) : { result: [null, raw] };
   } catch (error: unknown) {
     // Thrown driver errors can echo SQL and values, so only the hook sees the original
     reportError(options, error, "execute");
-    return fail(wardError("EXECUTION_FAILED", "The executor threw an exception"));
+    return { result: fail(wardError("EXECUTION_FAILED", "The executor threw an exception")) };
   }
 }
 
@@ -82,9 +96,9 @@ async function runSteps(options: PipelineOptions, input: unknown): Promise<Pipel
     reportWithheld(options, planError, "internal");
     return { plan: null, result: fail(planError) };
   }
-  const [executeError, raw] = await executeSafely(options, plan);
+  const { result: [executeError, raw], withheldError } = await executeSafely(options, plan);
   if (executeError) {
-    return { plan, result: fail(executeError) };
+    return { plan, result: fail(executeError), ...(withheldError ? { withheldError } : {}) };
   }
   return { plan, result: shapeSafely(options, plan, raw) };
 }

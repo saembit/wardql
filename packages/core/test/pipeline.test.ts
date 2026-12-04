@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { fail, ok, runPipeline, toModelError, wardError, type PipelineOptions, type Result } from "../src";
+import { fail, ok, runPipeline, toModelError, wardError, type PipelineOptions, type Result, type WardError } from "../src";
 import { pipelineOptions, principal, query, ward } from "./host-fixtures";
 
 const SECRET = "select secret_column where tenant_id = 'private'";
@@ -37,6 +37,7 @@ describe("verified principal pipeline", () => {
     const state = await runPipeline({ ...pipelineOptions, ward: { ...ward, shape }, execute: async () => fail(real), onError }, query);
     expect(state.plan).not.toBeNull();
     expect(state.result).toEqual(fail(real));
+    expect(state.withheldError).toBeUndefined();
     expect(onError).toHaveBeenCalledExactlyOnceWith(real, "execute");
     expect(shape).not.toHaveBeenCalled();
     expect(JSON.stringify(toModelError(real))).not.toContain("secret_column");
@@ -61,12 +62,26 @@ describe("verified principal pipeline", () => {
     expect(onError).toHaveBeenCalledExactlyOnceWith(real, "internal");
   });
 
-  it("preserves returned query errors without logging them", async () => {
-    const real = wardError("TYPE_MISMATCH", "Expected a number", ["where", "value"]);
+  it.each(["TYPE_MISMATCH", "FORBIDDEN", "UNAUTHENTICATED", "INVALID_REQUEST", "DB_ERROR"])(
+    "withholds a returned %s, since an executor error is never a planner error",
+    async (code) => {
+      const real = { code, message: SECRET, path: ["where", "value"] } as unknown as WardError;
+      const onError = vi.fn();
+      const state = await runPipeline({ ...pipelineOptions, execute: async () => fail(real), onError }, query);
+      expect(state.result[0]?.code).toBe("EXECUTION_FAILED");
+      expect(JSON.stringify(state.result)).not.toContain("secret_column");
+      expect(state.withheldError).toBe(real);
+      expect(onError).toHaveBeenCalledExactlyOnceWith(real, "execute");
+      expect(toModelError(state.result[0]!)).toEqual({ code: "EXECUTION_FAILED", message: expect.any(String), path: [] });
+    },
+  );
+
+  it.each(["boom", 42, ["EXECUTION_FAILED"]])("withholds a returned error that is not an error object: %j", async (real) => {
     const onError = vi.fn();
-    const state = await runPipeline({ ...pipelineOptions, execute: async () => fail(real), onError }, query);
-    expect(state.result).toEqual(fail(real));
-    expect(onError).not.toHaveBeenCalled();
+    const execute = async () => [real, null] as unknown as Result<unknown>;
+    const state = await runPipeline({ ...pipelineOptions, execute, onError }, query);
+    expect(state.result[0]?.code).toBe("EXECUTION_FAILED");
+    expect(onError).toHaveBeenCalledOnce();
   });
 
   it.each([false, true])("contains an executor exception when async is %s", async (isAsync) => {

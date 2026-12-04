@@ -1,11 +1,14 @@
 import type { Audit, Plan } from "./schema/plan";
 import type { Principal } from "./schema/principal";
 import type { Ward } from "./ward";
-import { wardError, type ErrorCode, type WardError } from "./errors";
+import { ERROR_CODES, wardError, type ErrorCode, type WardError } from "./errors";
+import { getOwn } from "./schema/common";
 
 // One message for every authentication failure, so a caller cannot probe why a token was refused
 const UNAUTHENTICATED_MESSAGE = "Authentication failed";
 const WITHHELD_MESSAGE = "The query could not be executed, this is a server side problem and retrying will not help";
+
+const KNOWN_CODES: ReadonlySet<string> = new Set(ERROR_CODES);
 
 // Host and adapter failures the model cannot fix, their detail may describe internals
 const WITHHELD_CODES: ReadonlySet<ErrorCode> = new Set(["EXECUTION_FAILED", "ADAPTER_MISCONFIGURED", "INVALID_RESULT"]);
@@ -27,20 +30,52 @@ export function isWithheldCode(code: ErrorCode): boolean {
   return WITHHELD_CODES.has(code);
 }
 
-/**
- * Builds the error the model sees, keeping host side detail out of it
- * @params error - the real error
- * @returns {WardError} - the same error, or a generic one with the same code
- */
-export function toModelError(error: WardError): WardError {
+function isPathSegment(segment: unknown): boolean {
+  return typeof segment === "string" || (typeof segment === "number" && Number.isInteger(segment) && segment >= 0);
+}
+
+// Reads own properties only and checks each one, a hook or adapter may hand over anything at runtime
+function readWardError(error: unknown): WardError | null {
+  if (error === null || typeof error !== "object" || Array.isArray(error)) {
+    return null;
+  }
+  const record = error as Readonly<Record<string, unknown>>;
+  const code = getOwn(record, "code");
+  const message = getOwn(record, "message");
+  const path = getOwn(record, "path");
+  if (typeof code !== "string" || !KNOWN_CODES.has(code) || typeof message !== "string") {
+    return null;
+  }
+  if (!Array.isArray(path) || !path.every(isPathSegment)) {
+    return null;
+  }
+  return { code: code as ErrorCode, message, path: [...(path as (string | number)[])] };
+}
+
+function toModelErrorUnsafe(input: unknown): WardError {
+  const error = readWardError(input);
+  if (!error) {
+    return wardError("EXECUTION_FAILED", WITHHELD_MESSAGE);
+  }
   if (error.code === "UNAUTHENTICATED") {
     return unauthenticatedError();
   }
-  if (isWithheldCode(error.code)) {
-    return wardError(error.code, WITHHELD_MESSAGE);
+  return isWithheldCode(error.code) ? wardError(error.code, WITHHELD_MESSAGE) : error;
+}
+
+/**
+ * Builds the error the model sees, keeping host side detail out of it. Anything that is not a
+ * well formed error (unknown code, non string message, bad path) becomes a generic EXECUTION_FAILED
+ * @params error - the real error
+ * @returns {WardError} - exactly `{ code, message, path }`, generic for withheld or malformed errors
+ */
+export function toModelError(error: WardError): WardError {
+  try {
+    return toModelErrorUnsafe(error);
+  } catch {
+    // A throwing getter on the error is itself malformed input, the model gets the generic error
+    return wardError("EXECUTION_FAILED", WITHHELD_MESSAGE);
   }
-  const { code, message, path } = error;
-  return { code, message, path };
 }
 
 export type AuditOutcome = "ok" | ErrorCode;
@@ -94,6 +129,20 @@ export async function emitAudit<Event extends BaseAuditEvent>(hooks: AuditHooks<
   } catch (error: unknown) {
     reportAuditError(hooks, error);
   }
+}
+
+/**
+ * Picks the detail an audit event carries: the executor's own error when the pipeline replaced it,
+ * otherwise the error itself when its detail was withheld from the model
+ * @params error - the error the call ended with, null on success
+ * @params withheldError - the original error the pipeline replaced, if any
+ * @returns {WardError | undefined} - the detail for the audit event, undefined when there is none
+ */
+export function toAuditError(error: WardError | null, withheldError?: WardError): WardError | undefined {
+  if (withheldError) {
+    return withheldError;
+  }
+  return error && isWithheldCode(error.code) ? error : undefined;
 }
 
 /**

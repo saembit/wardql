@@ -20,15 +20,18 @@ export const policy: PolicyInput = {
       maxLimit: MAX_ORDER_LIMIT,
     },
     {
-      // Support looks customers up by name, which the customer.name join on orders needs
+      // Support looks customers up by name, which the customer.name join on orders needs. Only id and
+      // name are readable row by row, a find over any other field would give an exact count by listing rows
       id: "customers-support-lookup",
       entity: "customers",
       actions: ["find"],
       when: hasRole("support"),
       rowFilter: OWN_TENANT,
+      fields: { allow: ["id", "name"] },
     },
     {
-      // A count threshold only means something on a rule that can't list the rows, so counts get their own rule
+      // The threshold guards counting by the fields support can't read row by row, such as tier. It
+      // protects nothing for a field the lookup rule above can also find on
       id: "customers-support",
       entity: "customers",
       actions: ["count"],

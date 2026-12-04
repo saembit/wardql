@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
-  ERROR_CODES, emitAudit, isWithheldCode, readAuditTarget, toAuditCaller, toModelError, unauthenticatedError,
-  wardError, type BaseAuditEvent,
+  ERROR_CODES, emitAudit, isWithheldCode, readAuditTarget, toAuditCaller, toAuditError, toModelError, unauthenticatedError,
+  wardError, type BaseAuditEvent, type WardError,
 } from "../src";
 import { principal, query, ward } from "./host-fixtures";
 
@@ -31,8 +31,47 @@ describe("model error boundaries", () => {
     expect(original.path).toEqual(["private-path", 1]);
   });
 
+  it.each<[string, unknown]>([
+    ["an unknown code", { code: "DB_ERROR", message: "select * from orders where ssn='123'", path: [] }],
+    ["a code inherited from the prototype", Object.assign(Object.create({ code: "FORBIDDEN" }), { message: "m", path: [] })],
+    ["a message that is not a string", { code: "FORBIDDEN", message: { secret: 1 }, path: [] }],
+    ["a missing message", { code: "FORBIDDEN", path: [] }],
+    ["a path that is not an array", { code: "FORBIDDEN", message: "m", path: "where" }],
+    ["an object in the path", { code: "FORBIDDEN", message: "m", path: [{ x: 1 }] }],
+    ["a negative index in the path", { code: "FORBIDDEN", message: "m", path: ["fields", -1] }],
+    ["a fractional index in the path", { code: "FORBIDDEN", message: "m", path: ["fields", 1.5] }],
+    ["NaN in the path", { code: "FORBIDDEN", message: "m", path: [Number.NaN] }],
+    ["null", null],
+    ["a string", "FORBIDDEN"],
+    ["an array", ["FORBIDDEN", "m", []]],
+  ])("falls back to a generic EXECUTION_FAILED for %s", (_label, input) => {
+    expect(toModelError(input as WardError)).toEqual({ code: "EXECUTION_FAILED", message: GENERIC_MESSAGE, path: [] });
+  });
+
+  it("copies the path of an error it passes through", () => {
+    const original = wardError("FIELD_FORBIDDEN", "no", ["fields", 0]);
+    const modelError = toModelError(original);
+    expect(modelError).toEqual(original);
+    expect(modelError.path).not.toBe(original.path);
+  });
+
   it("uses one generic authentication error", () => {
     expect(unauthenticatedError()).toEqual({ code: "UNAUTHENTICATED", message: "Authentication failed", path: [] });
+  });
+});
+
+describe("audit error detail", () => {
+  const replaced = wardError("TYPE_MISMATCH", "pg: invalid input for salary=123456");
+  const failed = wardError("EXECUTION_FAILED", "SQLSTATE 42P01");
+
+  it("carries the executor's original error when the pipeline replaced it", () => {
+    expect(toAuditError(wardError("EXECUTION_FAILED", "generic"), replaced)).toBe(replaced);
+  });
+
+  it("carries a withheld error itself and leaves query errors out", () => {
+    expect(toAuditError(failed)).toBe(failed);
+    expect(toAuditError(wardError("FIELD_FORBIDDEN", "no", ["fields", 0]))).toBeUndefined();
+    expect(toAuditError(null)).toBeUndefined();
   });
 });
 

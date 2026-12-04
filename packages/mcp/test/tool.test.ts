@@ -156,10 +156,24 @@ describe("host and adapter failures", () => {
 
   it("strips extra error properties before serializing", async () => {
     const detail = { ...wardError("TYPE_MISMATCH", "Expected a number", ["where", "value"]), secret: "private" };
-    harness = await createHarness({ execute: async () => fail(detail) });
+    harness = await createHarness({ ward: { ...ward, plan: () => fail(detail) } });
     const outcome = await harness.call(FIND_ORDERS);
     expect(outcome.body).toEqual({ code: detail.code, message: detail.message, path: detail.path });
     expect(outcome.text).not.toContain("private");
+  });
+
+  it("withholds a query error code returned by the executor and audits the original", async () => {
+    const detail = wardError("TYPE_MISMATCH", "pg: invalid input for salary=123456", ["where", "value"]);
+    const errors: { error: unknown; stage: string }[] = [];
+    harness = await createHarness({ execute: async () => fail(detail), onError: (error, stage) => errors.push({ error, stage }) });
+    const outcome = await harness.call(FIND_ORDERS);
+
+    expect(outcome.isError).toBe(true);
+    expect(Object.keys(outcome.body as object).sort()).toEqual(["code", "message", "path"]);
+    expect(outcome.body).toMatchObject({ code: "EXECUTION_FAILED", path: [] });
+    expect(outcome.text).not.toContain("salary");
+    expect(errors).toEqual([{ error: detail, stage: "execute" }]);
+    expect(harness.events[0]).toMatchObject({ outcome: "EXECUTION_FAILED", error: detail, audit: { rule: "orders-staff" } });
   });
 
   it("gives the model a generic message and the audit hook the detail", async () => {
