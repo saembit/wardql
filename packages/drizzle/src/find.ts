@@ -4,6 +4,8 @@ import type { PgColumn, PgDatabase, PgTable } from "drizzle-orm/pg-core";
 import { columnsOf, resolveColumn, resolveColumns, resolveTable, type TableMap } from "./columns";
 import { translateFilter, type FilterScope } from "./filter";
 import { buildJoinTargets, matchKey, relatedKey, type JoinTarget } from "./joins";
+import { toOutputRow, toOutputSelection } from "./output";
+import type { TemporalKind } from "./temporal";
 
 // Any Drizzle Postgres database or transaction, whatever its driver and schema generics
 export type DrizzlePgDatabase = PgDatabase<any, any, any>;
@@ -13,7 +15,9 @@ type Row = Record<string, unknown>;
 /** Everything needed to run a find plan, already resolved against the tables */
 export interface FindStatement {
   readonly table: PgTable;
-  readonly selection: Readonly<Record<string, PgColumn>>;
+  // Date/time columns are selected as ISO 8601 UTC text, listed in temporalKeys
+  readonly selection: Readonly<Record<string, PgColumn | SQL>>;
+  readonly temporalKeys: ReadonlyMap<string, TemporalKind>;
   readonly joins: readonly JoinTarget[];
   readonly where: SQL | undefined;
   readonly orderBy: readonly SQL[];
@@ -66,8 +70,9 @@ export function buildFindStatement(tables: TableMap, plan: FindPlan): Result<Fin
     return fail(orderError);
   }
 
-  const selection = joins.reduce((merged, join) => ({ ...merged, ...join.selection }), rootSelection);
-  return ok({ table, selection, joins, where, orderBy });
+  const columns = joins.reduce((merged, join) => ({ ...merged, ...join.selection }), rootSelection);
+  const { selection, temporalKeys } = toOutputSelection(columns);
+  return ok({ table, selection, temporalKeys, joins, where, orderBy });
 }
 
 function nestRelated(join: Join, flat: Row): Row | null {
@@ -83,6 +88,16 @@ function nestRow(plan: FindPlan, flat: Row): Row {
   const root = plan.select.map((field) => [field, flat[field]] as const);
   const related = plan.joins.map((join) => [join.relation, nestRelated(join, flat)] as const);
   return Object.fromEntries([...root, ...related]);
+}
+
+// Any date/time value that cannot be returned as ISO 8601 fails the whole find
+function toOutputRows(flatRows: readonly Row[], temporalKeys: ReadonlyMap<string, TemporalKind>): Result<Row[]> {
+  const converted = flatRows.map((flat) => toOutputRow(flat, temporalKeys));
+  const failed = converted.find(([error]) => error !== null);
+  if (failed?.[0]) {
+    return fail(failed[0]);
+  }
+  return ok(converted.flatMap(([, row]) => (row ? [row] : [])));
 }
 
 /**
@@ -105,5 +120,9 @@ export async function runFind(db: DrizzlePgDatabase, tables: TableMap, plan: Fin
     .orderBy(...statement.orderBy)
     .limit(plan.limit)
     .offset(plan.offset);
-  return ok({ rows: flatRows.map((flat) => nestRow(plan, flat)) });
+  const [outputError, outputRows] = toOutputRows(flatRows, statement.temporalKeys);
+  if (outputError) {
+    return fail(outputError);
+  }
+  return ok({ rows: outputRows.map((flat) => nestRow(plan, flat)) });
 }

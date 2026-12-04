@@ -40,6 +40,15 @@ export function malformedPlanError(message: string, path: ErrorPath): WardError 
   return wardError(MALFORMED_PLAN_CODE, message, path);
 }
 
+/**
+ * Builds the error for a stored date/time value with no ISO 8601 UTC form, such as infinity,
+ * a BC date, or a year past 9999. The value itself is never echoed
+ * @returns {WardError} - the error value
+ */
+export function unrepresentableDatetimeError(): WardError {
+  return wardError(EXECUTION_FAILED_CODE, "A stored date/time value has no ISO 8601 form wardql can return");
+}
+
 function readCode(value: unknown): string | null {
   if (value === null || typeof value !== "object" || !("code" in value)) {
     return null;

@@ -130,7 +130,9 @@ Hidden fields still need columns. A field with `exposed: false` is commonly what
 
 Pass `catalog: ward.catalog` to `createDrizzleExecutor` to check every catalog entity and field once at creation. A missing table or column throws `WardConfigError`, since that is a startup configuration bug. If you need the same check as a value, call `checkDrizzleMapping(catalog, tables)`, which returns `[error, value]`.
 
-Now date/time columns get one more check. A `timestamp`, `timestamptz`, or `date` column, in string or date mode, must back a `datetime` field. `time`, `time with time zone`, and `interval` columns are refused with `ADAPTER_MISCONFIGURED`, since a datetime cannot be compared with them without leaning on the session `TimeZone`; keep them out of the catalog or expose them some other way.
+Now date/time columns get one more check, and it runs both ways. A `timestamp`, `timestamptz`, or `date` column, in string or date mode, must back a `datetime` field, and a `datetime` field must be backed by one of those three. So a `datetime` field over a `text`, `varchar`, or any other column is refused with `ADAPTER_MISCONFIGURED`, otherwise its values would be bound raw and compared as strings while the planner compares instants. `time`, `time with time zone`, and `interval` columns are refused too, since a datetime cannot be compared with them without leaning on the session `TimeZone`; keep them out of the catalog or expose them some other way.
+
+Treat passing `catalog` as required. A plan names fields but carries no field types, so at query time the adapter cannot tell a `datetime` field over a `text` column from an ordinary `string` field, and without `catalog` that mistake goes undetected. The check at creation is the only thing that guarantees every `datetime` field sits on a real date/time column.
 
 ## 🔗 Relations and joins
 
@@ -141,6 +143,8 @@ Now a one-level many-to-one relation in a plan becomes a left join. The adapter 
 So Postgres does the comparison work, which means SQL's three-valued NULL logic applies: comparisons against NULL, including `ne`, `nin`, and `not` over an unknown comparison, do not match rows. Use `isNull` when NULL rows are what you want.
 
 - Offset-less datetime strings are read as UTC, and that holds whatever the Postgres session `TimeZone` is and whatever Drizzle `mode` the column uses. Every value compared with a date/time column is parsed by wardql and bound with an explicit cast: a `timestamptz` column gets the UTC instant, a `timestamp` column (without time zone) is treated as UTC wall clock time, and a `date` column counts as midnight UTC of its day, so `gte "2026-06-01T10:00:00Z"` does not match `2026-06-01`.
+- Selected date/time columns, root and joined, come back as ISO 8601 UTC strings whatever the Drizzle `mode` and whatever the session `TimeZone` and `DateStyle`: `timestamptz` and `timestamp` as `YYYY-MM-DDTHH:mm:ss.sssZ` (a `timestamp` is UTC wall clock, so it gets the `Z`), `date` as `YYYY-MM-DD`. The formatting happens in the select list with `to_char`, which never reads `DateStyle`, after an explicit `AT TIME ZONE 'UTC'`, so no session setting can move it. Postgres stores microseconds but wardql returns milliseconds, so the extra digits are truncated, never rounded, and `23:59:59.999999` stays on its own day. NULL stays `null`. Filters and `orderBy` still use the real column, not the text.
+- A stored value with no ISO 8601 form, such as `infinity`, a BC date, or a year past 9999, fails the find with `EXECUTION_FAILED` instead of being returned as `null` or as the wrong year.
 - `contains` and `startsWith` use literal, case-sensitive Postgres `LIKE`; `%`, `_`, and backslashes are escaped with `escapeLikePattern` before the pattern is bound.
 - No implicit tiebreak is added to `orderBy`, so a page sorted on non-unique values is only as stable as Postgres makes it.
 
@@ -148,8 +152,8 @@ So Postgres does the comparison work, which means SQL's three-valued NULL logic 
 
 | Code | Meaning |
 |---|---|
-| `ADAPTER_MISCONFIGURED` | An entity or field has no table or column mapping, a date/time column is of an unsupported type or backs a field that is not a `datetime`, or the plan is malformed |
-| `EXECUTION_FAILED` | The database query failed; its caller-facing message carries only the SQLSTATE when one is available |
+| `ADAPTER_MISCONFIGURED` | An entity or field has no table or column mapping, a date/time column is of an unsupported type or backs a field that is not a `datetime`, a `datetime` field is not backed by a `timestamp`, `timestamptz`, or `date` column, or the plan is malformed |
+| `EXECUTION_FAILED` | The database query failed, its caller-facing message carrying only the SQLSTATE when one is available, or a selected date/time value has no ISO 8601 form |
 
 Now the raw driver error, including SQL and parameter detail, is sent to `onError(error, plan)` and never returned to the caller. Keep that hook for server-side logging and observability.
 
