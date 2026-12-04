@@ -182,6 +182,8 @@ pnpm spec:gen    # regenerate spec/schemas after changing a Zod schema
 
 ## 📄 License
 
+Created by [Austin Choi](https://github.com/choice404), maintained by Saembit LLC.
+
 Licensed under the [Apache License, Version 2.0](LICENSE). Copyright 2026 Saembit LLC and contributors, see [NOTICE](NOTICE).
 
 Apache-2.0 ships the software as is, with no warranty and no liability (sections 7 and 8), and gives every user an explicit patent grant from contributors (section 3).

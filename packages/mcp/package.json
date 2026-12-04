@@ -15,6 +15,9 @@
   ],
   "license": "Apache-2.0",
   "author": "Saembit LLC",
+  "contributors": [
+    { "name": "Austin Choi", "url": "https://github.com/choice404" }
+  ],
   "type": "module",
   "sideEffects": false,
   "files": [
